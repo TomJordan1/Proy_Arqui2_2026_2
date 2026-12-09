@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="640" viewBox="0 0 1120 640" role="img" aria-labelledby="title desc">
+  <title id="title">Tutor IA y simulador RV32I</title>
+  <desc id="desc">El estudiante formula una consulta en PySide6. El controlador lee una instantánea del simulador, envía contexto acotado a DeepSeek y valida fichas en el ensamblador. Solo la aceptación del estudiante cambia el borrador.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#375474"/>
+    </marker>
+    <style>
+      .title { font-family: Segoe UI; font-size: 35px; font-weight: bold; fill: #182E47; }
+      .zone { font-family: Segoe UI; font-size: 18px; font-weight: bold; fill: #255882; letter-spacing: 1px; }
+      .head { font-family: Segoe UI; font-size: 23px; font-weight: bold; fill: #182E47; }
+      .body { font-family: Segoe UI; font-size: 20px; fill: #283F53; }
+      .label { font-family: Segoe UI; font-size: 18px; fill: #375474; }
+      .edge { fill: none; stroke: #375474; stroke-width: 2.6; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1120" height="640" rx="14" fill="#FFFFFF"/>
+  <text x="29" y="51" class="title">Tutor IA y simulador RV32I</text>
+  <rect x="27" y="76" width="770" height="539" rx="14" fill="#EFF6FC" stroke="#C4D8E8" stroke-width="2"/>
+  <text x="46" y="110" class="zone">APLICACIÓN TIKU EN WINDOWS</text>
+  <rect x="48" y="130" width="325" height="104" rx="12" fill="white" stroke="#B3CCE2" stroke-width="2"/>
+  <text x="65" y="164" class="head">Estudiante y panel Tutor IA</text>
+  <text x="65" y="193" class="body">Consulta, diagnóstico, ejercicio</text>
+  <text x="65" y="218" class="body">o aceptación de una propuesta</text>
+  <rect x="454" y="130" width="321" height="104" rx="12" fill="white" stroke="#B3CCE2" stroke-width="2"/>
+  <text x="471" y="164" class="head">Controlador del tutor</text>
+  <text x="471" y="193" class="body">Hasta 6 turnos y 2 herramientas</text>
+  <text x="471" y="218" class="body">Consulta cancelable de hasta 15 s</text>
+  <path class="edge" d="M374 181 H449" marker-start="url(#arrow)"/>
+  <rect x="48" y="295" width="325" height="105" rx="12" fill="#F4FAF2" stroke="#AFC9A8" stroke-width="2"/>
+  <text x="65" y="327" class="head">Sesión y núcleo RV32I</text>
+  <text x="65" y="356" class="body">Autoridad del PC, registros,</text>
+  <text x="65" y="382" class="body">memoria y ejecución real</text>
+  <rect x="454" y="295" width="321" height="105" rx="12" fill="white" stroke="#B3CCE2" stroke-width="2"/>
+  <text x="471" y="327" class="head">SimulationFacade</text>
+  <text x="471" y="356" class="body">Instantánea y traza del paso</text>
+  <text x="471" y="382" class="body">con diagnóstico y versión</text>
+  <path class="edge" d="M374 347 H449"/>
+  <path class="edge" d="M613 293 V239"/>
+  <rect x="48" y="486" width="325" height="103" rx="12" fill="#F4FAF2" stroke="#AFC9A8" stroke-width="2"/>
+  <text x="65" y="518" class="head">Vista previa y aceptación</text>
+  <text x="65" y="547" class="body">La sesión revalida la propuesta</text>
+  <text x="65" y="573" class="body">y actualiza el borrador</text>
+  <path class="edge" d="M208 485 V405"/>
+  <text x="223" y="449" class="label">Cambio autorizado</text>
+  <rect x="454" y="486" width="321" height="103" rx="12" fill="white" stroke="#B3CCE2" stroke-width="2"/>
+  <text x="471" y="518" class="head">Herramientas controladas</text>
+  <text x="471" y="547" class="body">Consultar detalle, validar fichas</text>
+  <text x="471" y="573" class="body">y proponer con el ensamblador</text>
+  <path class="edge" d="M613 484 V405" marker-start="url(#arrow)"/>
+  <path class="edge" d="M454 536 H379"/>
+  <rect x="868" y="130" width="225" height="120" rx="12" fill="#F4F0FE" stroke="#CFC1E8" stroke-width="2"/>
+  <text x="885" y="163" class="head">API de DeepSeek</text>
+  <text x="885" y="194" class="body">Modelo deepseek-flash</text>
+  <text x="885" y="221" class="body">Contexto del simulador</text>
+  <path class="edge" d="M776 180 H864" marker-start="url(#arrow)"/>
+  <text x="797" y="156" class="label">HTTPS</text>
+  <rect x="868" y="296" width="225" height="122" rx="12" fill="#FFF7E9" stroke="#E7CB91" stroke-width="2"/>
+  <text x="885" y="329" class="head">Clave BYOK</text>
+  <text x="885" y="359" class="body">Sesión o DPAPI local</text>
+  <text x="885" y="386" class="body">Encabezado HTTPS</text>
+  <path class="edge" d="M867 321 H823 V224 H780"/>
+</svg>

@@ -27,7 +27,7 @@ tiku/
 │   │   ├── core/              # Motor RV32I puro (Python estándar; PROHIBIDO importar PySide6)
 │   │   ├── session/           # SessionManager, DraftUndoStack, SimulationFacade
 │   │   ├── storage/           # Repositorio local de programas del usuario
-│   │   └── assistant/         # Módulo opcional Tutor IA (desacoplado, cumple RN-13)
+│   │   └── assistant/         # Tutor IA conectado mediante BYOK (desacoplado, cumple RN-13)
 │   └── frontend/              # TODA la interfaz PySide6, vistas, estilos y audio
 │       ├── main_window.py
 │       ├── editor/            # Biblioteca de fichas, carril drag-and-drop y ensamblador
@@ -64,7 +64,7 @@ app/backend/session  --->  app/backend/core/ + app/backend/storage/
 | :--- | :--- | :--- |
 | **Pureza de `app/backend/core/`** | Importar `PySide6`, `PyQt*`, `requests`, `urllib` o acceder a la UI. | Solo biblioteca estándar de Python 3 (`dataclasses`, `enum`, `typing`, `struct`). |
 | **Aislamiento de `app/frontend/`** | Ejecutar aritmética RV32I, mutar registros/memoria directamente o leer estado interno privado de `core/`. | Consumir DTOs inmutables (`@dataclass(frozen=True)`) desde `app/backend/contracts.py` y llamar métodos públicos de `SessionManager` / `SimulationFacade`. |
-| **Protección `RN-13` (Offline-first)** | Hacer que el simulador dependa de internet o filtrar secretos/claves en código o logs. | El 100 % de la simulación, trazas y guía paso a paso (`PhaseGuideEntry`) funciona sin conexión. `app/backend/assistant/` es estrictamente opcional. |
+| **Protección `RN-13` (Offline-first)** | Hacer que el simulador dependa de internet o filtrar secretos/claves en código o logs. | El 100 % de la simulación, trazas y guía paso a paso (`PhaseGuideEntry`) funciona sin conexión. El Tutor IA forma parte de la entrega de fase 2. Las consultas remotas se habilitan con una clave propia. |
 | **Carga de recursos (`public/`)** | Hardcodear rutas relativas frágiles (`"public/logo.png"`) sin soporte PyInstaller. | Resolver toda ruta con `app.paths.resource_path("public/...")` usando `sys._MEIPASS` cuando corre empaquetado. |
 
 ## 4. Contratos clave que deben mantenerse intactos
