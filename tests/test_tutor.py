@@ -262,6 +262,9 @@ def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):
     tutor.configure(TEST_KEY, False)
     assert tutor.new_exercise("Quiero practicar la suma")
     assert client.calls[-1].payload["response_format"] == {"type": "json_object"}
+    system = client.calls[-1].payload["messages"][0]["content"]
+    assert "location y value como enteros JSON" in system
+    assert '"location":7,"value":23' in system
     client.respond(answer(json.dumps({
         "title": "Suma", "statement": "Obtén el valor 12 en x3 al finalizar.",
         "goals": [{"kind": "register", "location": 3, "value": 12}],
@@ -284,6 +287,8 @@ def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):
 
 @pytest.mark.parametrize("raw", [
     '{"title":"Prueba","statement":"Comprueba x0.","goals":[{"kind":"register","location":0,"value":1}]}',
+    '{"title":"Suma","statement":"Obtén 12 en x5.","goals":[{"kind":"register","location":"x5","value":12}]}',
+    '{"title":"Suma","statement":"Obtén 12 en x5.","goals":[{"kind":"register","location":5,"value":"12"}]}',
     '{"title":"Prueba","statement":"Prueba memoria.","goals":[{"kind":"memory","location":4098,"value":1}]}',
     '{"title":"Prueba","statement":"Prueba memoria.","goals":[{"kind":"memory","location":5120,"value":1}]}',
     '{"title":"Prueba","statement":"Prueba.","goals":[]}',

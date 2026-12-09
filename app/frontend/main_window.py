@@ -588,12 +588,20 @@ class MainWindow(QMainWindow):
         if should_show:
             was_visible = self.guide.isVisible()
             self.guide.render_state(trace, phase)
+            self._place_guide()
             self.guide.show()
             if not was_visible:
                 self.audio.play("cardPop")
                 self.guide.raise_()
         else:
             self.guide.hide()
+
+    def _place_guide(self) -> None:
+        tutor_panel = self.builder_dock.panel
+        minimum_left = 0
+        if tutor_panel.isVisible():
+            minimum_left = tutor_panel.mapTo(self.root, tutor_panel.rect().topRight()).x() + 8
+        self.guide.place(minimum_left)
 
     def _inspect(self, key: str, anchor: QPoint) -> None:
         self.popover.show_for(key, *self.datapath.details(key), anchor)
@@ -755,7 +763,7 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched, event) -> bool:
         if watched is self.root and event.type() == QEvent.Type.Resize and hasattr(self, "guide"):
             QTimer.singleShot(0, self, self._fit_height)
-            self.guide.place()
+            QTimer.singleShot(0, self, self._place_guide)
             self.toast.place()
             self._place_inspector()
         return False

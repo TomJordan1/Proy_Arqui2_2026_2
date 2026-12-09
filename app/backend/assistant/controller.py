@@ -33,11 +33,16 @@ _RULES = (
 )
 _EXERCISE_RULES = (
     "Genera un ejercicio inicial verificable. Devuelve solo JSON con title, statement y goals. "
-    "goals contiene de 1 a 4 objetos con kind (register o memory), location (índice x0–x31 o "
-    "dirección decimal alineada en DMEM) y value (palabra entera). "
+    "goals contiene de 1 a 4 objetos con kind (register o memory), location y value. "
+    "Escribe location y value como enteros JSON en decimal, sin comillas. "
+    "Para kind register, location es el número del registro de 0 a 31. Escribe 7 para x7. "
+    "Para kind memory, location es una dirección alineada a cuatro de 4096 a 5116. "
+    "value es la palabra esperada, entre -2147483648 y 4294967295. "
     "Usa 2 a 8 instrucciones del catálogo para la dificultad prevista. "
     "Incluye los resultados objetivo en el enunciado cuando el estudiante deba reproducirlos. "
-    "Omite código y soluciones. Mantén statement en 600 caracteres."
+    "Omite código y soluciones. Usa hasta 88 caracteres para title y 600 para statement. "
+    'Ejemplo del formato: {"title":"Una suma","statement":"Suma 10 y 13 y deja el resultado 23 en x7.",'
+    '"goals":[{"kind":"register","location":7,"value":23}]}. Adapta el ejercicio al objetivo pedido.'
 )
 
 
@@ -247,7 +252,9 @@ class AssistantController(QObject):
             snapshot, messages = {}, []
         else:
             system += (
-                "\nDevuelve solo JSON con hint_es de hasta 300 caracteres. Omite código y valores finales. "
+                '\nDevuelve solo JSON con hint_es de hasta 300 caracteres. '
+                'Ejemplo de formato: {"hint_es":"Identifica dónde se leen los operandos."}. '
+                "Omite código, valores finales e igualdades con registros. "
                 + _HINT_LEVELS[self.hint_level]
             )
             snapshot = {"enunciado": self.exercise.statement, "pista": self.hint_level + 1,

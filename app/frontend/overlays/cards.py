@@ -19,7 +19,8 @@ class FloatingStepGuideCard(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedSize(500, 92)
         self.hide()
-        self.positioned = False
+        self._preferred_position: QPoint | None = None
+        self._minimum_left = 0
         self._drag_offset: QPoint | None = None
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         grid = QGridLayout(self)
@@ -74,19 +75,19 @@ class FloatingStepGuideCard(QFrame):
         self.tip.setToolTip(entry.tip_es)
         for index, dot in enumerate(self.dots):
             dot.setChecked(index == phase)
-        self.place()
 
-    def place(self) -> None:
+    def place(self, minimum_left: int = 0) -> None:
+        self._minimum_left = minimum_left
         parent = self.parentWidget()
-        if self.positioned:
-            self._move_clamped(self.pos())
-        else:
-            self._move_clamped(QPoint((parent.width() - self.width()) // 2,
-                                      parent.height() - self.height() - 64))
+        point = self._preferred_position
+        if point is None:
+            point = QPoint((parent.width() - self.width()) // 2, parent.height() - self.height() - 64)
+        self._move_clamped(point)
 
     def _move_clamped(self, point: QPoint) -> None:
         parent = self.parentWidget()
-        self.move(max(0, min(parent.width() - self.width(), point.x())),
+        x = max(self._minimum_left, point.x())
+        self.move(max(0, min(parent.width() - self.width(), x)),
                   max(0, min(parent.height() - self.height(), point.y())))
 
     def mousePressEvent(self, event) -> None:
@@ -97,8 +98,9 @@ class FloatingStepGuideCard(QFrame):
 
     def mouseMoveEvent(self, event) -> None:
         if self._drag_offset is not None:
-            self.positioned = True
-            self._move_clamped(self.parentWidget().mapFromGlobal(event.globalPosition().toPoint()) - self._drag_offset)
+            point = self.parentWidget().mapFromGlobal(event.globalPosition().toPoint())
+            self._preferred_position = point - self._drag_offset
+            self._move_clamped(self._preferred_position)
             event.accept()
 
     def mouseReleaseEvent(self, event) -> None:
@@ -114,8 +116,8 @@ class FloatingStepGuideCard(QFrame):
         if movement is None:
             super().keyPressEvent(event)
         else:
-            self.positioned = True
-            self._move_clamped(self.pos() + movement)
+            self._preferred_position = self.pos() + movement
+            self._move_clamped(self._preferred_position)
             event.accept()
 
 

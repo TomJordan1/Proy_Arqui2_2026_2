@@ -96,6 +96,10 @@ def test_accept_button_is_the_only_path_from_preview_to_program(desk):
     client.respond(answer("Hay una ficha en la vista previa."))
     assert dock.panel.accept.isEnabled() and dock.panel.preview_rows.count() == 1
     assert window.track.tiles == original.tiles and window.session.snapshot.step == 0
+    click(window.step)
+    assert window.guide.isVisible()
+    panel_right = dock.panel.mapTo(window.root, dock.panel.rect().topRight()).x()
+    assert window.guide.x() > panel_right
     click(dock.panel.accept)
     assert tutor.preview is None and len(window.track.tiles) == 1
     click(window.undo)
