@@ -8,7 +8,8 @@ from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from app.backend.contracts import (
     AUTOMATIC_LIMIT, DATA_BASE, DATA_SIZE, HISTORY_LIMIT, MAX_SOURCE_BYTES,
     AssemblyListing, BatchResult, CpuSnapshot, Diagnostic, InstructionSpec, Mnemonic, ParseResult,
-    PhaseStepResult, PrepareResult, ProgramDraft, SavedProgram, SessionState as State, StepTrace, TileNode,
+    PhaseStepResult, PrepareResult, ProgramDraft, ProposalPreview, SavedProgram, SessionState as State,
+    SimulationView, StepTrace, TileNode,
 )
 from app.backend.core import assembler
 from app.backend.core.catalog import INSTRUCTION_CATALOG
@@ -169,6 +170,19 @@ class SessionManager(QObject):
         if prior is not None:
             self.set_draft(prior)
         return prior
+
+    def accept_proposal(self, preview: ProposalPreview) -> bool:
+        """Confirma una edición iniciada por la interfaz tras la decisión del usuario."""
+        if self.state == State.RUNNING or preview.program_version != self.program_version:
+            return False
+        if not preview.tiles or preview.diagnostics or preview.mode not in ("append", "replace"):
+            return False
+        tiles = self.draft.tiles + preview.tiles if preview.mode == "append" else preview.tiles
+        draft = replace(self.draft, tiles=tiles)
+        if assembler.assemble(draft).diagnostics:
+            return False
+        self.set_draft(draft, record_undo=True)
+        return True
 
     def prepare(self) -> PrepareResult:
         self._stop_run()
@@ -337,14 +351,27 @@ class SimulationFacade:
         return (self._session.draft, self._session.visible_snapshot,
                 self._session.current_trace, self._session.diagnostic)
 
-    def get_memory_slice(self, start: int, words: int) -> bytes:
+    def capture(self) -> SimulationView:
+        """Lee una versión coherente del contexto en el hilo de la sesión."""
+        draft, snapshot, trace, diagnostic = self.get_compact_context()
+        session = self._session
+        return SimulationView(draft, session.listing, snapshot, session.snapshot, trace, diagnostic,
+                              session.visual_pc(), session.phase_index, session.state, self.get_trace_slice(8))
+
+    def get_memory_slice(self, start: int, words: int, snapshot: CpuSnapshot | None = None) -> bytes:
         offset = start - DATA_BASE
         if start % 4 or words < 0 or offset < 0 or offset + words * 4 > DATA_SIZE:
             raise ValueError("Rango de memoria no alineado o fuera de 0x1000–0x13FF.")
-        return self._session.visible_snapshot.memory[offset:offset + words * 4]
+        view = self._session.visible_snapshot if snapshot is None else snapshot
+        return view.memory[offset:offset + words * 4]
 
     def get_trace_slice(self, last_n: int) -> tuple[StepTrace, ...]:
-        return self._session.get_trace_history()[-last_n:] if last_n > 0 else ()
+        if last_n <= 0:
+            return ()
+        visible_step = self._session.visible_snapshot.step
+        traces = tuple(trace for trace in self._session.get_trace_history()
+                       if trace.snapshot.step <= visible_step)
+        return traces[-last_n:]
 
     @staticmethod
     def validate_draft(draft: ProgramDraft) -> AssemblyListing:
