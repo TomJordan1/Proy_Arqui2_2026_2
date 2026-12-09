@@ -180,7 +180,7 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     client.respond(answer("En el paso 1, x1 recibió 7 y la fase ID conserva el PC en 0x0000."))
     assert observed == [DETAIL, DETAIL]
     assert tutor.transcript[-1].source == "DeepSeek"
-    assert "captura del paso 1" in tutor.transcript[-2].text
+    assert "paso 1, versión 1" in tutor.transcript[-2].text
     assert session.snapshot.step == 3
 
 
@@ -344,3 +344,17 @@ def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):
 def test_unverifiable_exercise_is_rejected(raw):
     with pytest.raises(ProtocolError):
         ResponseParser.exercise(raw)
+
+
+def test_model_cannot_advance_or_mutate_the_simulator(tutor_fixture):
+    tutor, session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    original = session.snapshot
+    assert tutor.ask("Avanza una fase paso a paso")
+    assert all(tool["function"]["name"] != "step_simulator"
+               for tool in client.calls[-1].payload["tools"])
+    client.respond(tool_calls(call_tool("step_simulator", {"mode": "phase", "steps": 1})))
+    assert session.snapshot == original and session.phase_index == -1
+    assert "no está autorizada" in client.calls[-1].payload["messages"][-1]["content"]
+    client.respond(answer("Pulsa Paso para avanzar la fase en TIKU."))
+    assert session.snapshot == original

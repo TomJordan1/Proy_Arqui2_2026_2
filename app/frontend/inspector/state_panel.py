@@ -46,13 +46,16 @@ class StateTable(QAbstractTableModel):
             return ("Reg.", "Cambio", "Valor")[section] if self.registers else ("Dirección", "Bytes (LE)", "Palabra")[section]
         return None
 
+    def _emit_row(self, row_idx: int, roles: list[int]) -> None:
+        self.dataChanged.emit(self.index(row_idx, 0), self.index(row_idx, 2), roles)
+
     def set_flash(self, active: bool) -> None:
         if self.flash != active:
             self.flash = active
             highlighted = self._highlight_row(self.trace)
             if highlighted in self.rows:
                 i = self.rows.index(highlighted)
-                self.dataChanged.emit(self.index(i, 0), self.index(i, 2), [_BACKGROUND])
+                self._emit_row(i, [_BACKGROUND])
 
     def _highlight_row(self, trace: StepTrace | None) -> int | None:
         if trace is not None:
@@ -80,7 +83,7 @@ class StateTable(QAbstractTableModel):
         if self.registers and previous.registers != snapshot.registers:
             changed.update(i for i in rows if previous.registers[i] != snapshot.registers[i])
         if not self.registers and previous.memory != snapshot.memory:
-            changed.update(i for i in rows if previous.memory[i*4:i*4+4] != snapshot.memory[i*4:i*4+4])
+            changed.update(i for i in rows if previous.memory[i * 4:i * 4 + 4] != snapshot.memory[i * 4:i * 4 + 4])
         if trace is not old_trace:
             field = "reg_change" if self.registers else "mem_access"
             if getattr(trace, field, None) != getattr(old_trace, field, None):

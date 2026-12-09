@@ -120,33 +120,36 @@ class FloatingStepGuideCard(QFrame):
             dots.addWidget(button)
             self.dots.append(button)
         grid.addLayout(dots, 2, 1, Qt.AlignmentFlag.AlignRight)
+        self._last_phase = -1
         outer.addLayout(grid, 1)
 
     def render_state(self, trace: StepTrace, phase: int) -> None:
         entry = trace.guide[phase]
-        bg, border, fg = _ACCENT_STYLES.get(entry.accent.upper(), ("rgba(56,189,248,45)", "rgba(56,189,248,110)", entry.accent))
-        self.title.setStyleSheet(
-            f"background: {bg}; border: 1px solid {border}; border-radius: 4px; "
-            f"padding: 1px 5px; color: {fg}; font-family: 'Consolas'; font-size: 9.5px; font-weight: 800;"
-        )
         self.title.setText(f"{entry.code} · {entry.label.upper()}")
         self.asm.setText(QFontMetrics(self.asm.font()).elidedText(trace.instruction.assembly, Qt.TextElideMode.ElideRight, 130))
         self.step_badge.setText(f"Paso {trace.snapshot.step}")
         self.body.setText(entry.body_es)
         self.tip.setText(QFontMetrics(self.tip.font()).elidedText(entry.tip_es, Qt.TextElideMode.ElideRight, 370))
         self.tip.setToolTip(entry.tip_es)
-        for index, dot in enumerate(self.dots):
-            active = index == phase
-            dot.setChecked(active)
-            if active:
-                dot.setFixedSize(16, 6)
-                dot.setStyleSheet("background: #38BDF8; border: none; border-radius: 3px; padding: 0px;")
-            elif index < phase:
-                dot.setFixedSize(7, 7)
-                dot.setStyleSheet("background: #0369A1; border: none; border-radius: 3px; padding: 0px;")
-            else:
-                dot.setFixedSize(7, 7)
-                dot.setStyleSheet("background: #334155; border: none; border-radius: 3px; padding: 0px;")
+        if phase != self._last_phase:
+            self._last_phase = phase
+            bg, border, fg = _ACCENT_STYLES.get(entry.accent.upper(), ("rgba(56,189,248,45)", "rgba(56,189,248,110)", entry.accent))
+            self.title.setStyleSheet(
+                f"background: {bg}; border: 1px solid {border}; border-radius: 4px; "
+                f"padding: 1px 5px; color: {fg}; font-family: 'Consolas'; font-size: 9.5px; font-weight: 800;"
+            )
+            for index, dot in enumerate(self.dots):
+                active = index == phase
+                dot.setChecked(active)
+                if active:
+                    dot.setFixedSize(16, 6)
+                    dot.setStyleSheet("background: #38BDF8; border: none; border-radius: 3px; padding: 0px;")
+                elif index < phase:
+                    dot.setFixedSize(7, 7)
+                    dot.setStyleSheet("background: #0369A1; border: none; border-radius: 3px; padding: 0px;")
+                else:
+                    dot.setFixedSize(7, 7)
+                    dot.setStyleSheet("background: #334155; border: none; border-radius: 3px; padding: 0px;")
 
     def place(self, minimum_left: int = 0) -> None:
         self._minimum_left = minimum_left

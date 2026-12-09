@@ -1,14 +1,20 @@
 """Síntesis PCM multicapa de gestos, fases y paquetes, fiel al Prototipo v7."""
 from array import array
-from functools import lru_cache
 from math import exp, pi, sin, tanh
 from random import Random
+import threading
+import time
 
-from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QObject, QTimer, Signal
-from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
+from PySide6.QtCore import QEvent, QIODevice, QObject, QTimer, Signal
+from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QApplication
 
 _SAMPLE_RATE = 44_100
+_THROTTLE_SECONDS = {"hover": 0.065, "tick": 0.065}
+_MAX_VOICES = 6
+_BUFFER_BYTES = 8192
+_PUMP_INTERVAL_MS = 16
+_SILENCE_TAIL = b"\x00" * (int(_SAMPLE_RATE * 0.008) * 2)
 
 # Cada capa es:
 # - ("tone", wave, f_start, f_end, dur, vol, delay, attack)
@@ -179,8 +185,12 @@ def _wave_sample(wave: str, phase: float) -> float:
     return sin(phase)
 
 
-@lru_cache(maxsize=64)
-def _sample(kind: str) -> bytes:
+_PCM_CACHE: dict[str, array] = {}
+_CACHE_LOCK = threading.Lock()
+_PRELOAD_STARTED = False
+
+
+def _synthesize_samples(kind: str) -> array:
     if kind.startswith("charge:"):
         step = int(kind.split(":")[1])
         p = step / 5.0
@@ -223,10 +233,34 @@ def _sample(kind: str) -> bytes:
                 env = exp(-5.0 * (i / count))
                 mix[idx] += vol * env * lp
 
-    signal = array("h")
-    for sample in mix:
-        signal.append(int(24000 * tanh(sample)))
-    return signal.tobytes()
+    return array("h", (int(24000 * tanh(sample)) for sample in mix))
+
+
+def _get_pcm(kind: str) -> array:
+    cached = _PCM_CACHE.get(kind)
+    if cached is not None:
+        return cached
+    samples = _synthesize_samples(kind)
+    with _CACHE_LOCK:
+        _PCM_CACHE.setdefault(kind, samples)
+        return _PCM_CACHE[kind]
+
+
+def _preload_recipes() -> None:
+    keys = [*_RECIPES.keys(), *(f"charge:{i}" for i in range(6))]
+    for kind in keys:
+        if kind not in _PCM_CACHE:
+            samples = _synthesize_samples(kind)
+            with _CACHE_LOCK:
+                _PCM_CACHE.setdefault(kind, samples)
+
+
+def _start_preload() -> None:
+    global _PRELOAD_STARTED
+    if _PRELOAD_STARTED:
+        return
+    _PRELOAD_STARTED = True
+    threading.Thread(target=_preload_recipes, name="tiku-audio-preload", daemon=True).start()
 
 
 class ProceduralAudioEngine(QObject):
@@ -239,12 +273,18 @@ class ProceduralAudioEngine(QObject):
         self._unlocked = False
         if enabled:
             QApplication.instance().installEventFilter(self)
-        self._voices: list[tuple[str, QAudioSink, QBuffer]] = []
+            _start_preload()
+        self._voices: list[list] = []  # [kind, array('h'), offset]
+        self._last_played: dict[str, float] = {}
         self._device = None
+        self._sink: QAudioSink | None = None
+        self._io: QIODevice | None = None
         self._format = QAudioFormat()
         self._format.setSampleRate(_SAMPLE_RATE)
         self._format.setChannelCount(1)
         self._format.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+        self._pump_timer = QTimer(self, interval=_PUMP_INTERVAL_MS)
+        self._pump_timer.timeout.connect(self._pump)
 
     def unlock(self) -> None:
         if not self._unlocked:
@@ -261,42 +301,114 @@ class ProceduralAudioEngine(QObject):
         if muted:
             self.stop()
 
-    def play(self, kind: str) -> None:
-        if self.muted or not self._available or not self._unlocked:
-            return
-        if kind in _PULSE_KINDS:
-            self.triggered.emit(kind)
+    def _teardown_sink(self) -> None:
+        if self._sink is not None:
+            self._sink.stop()
+            self._sink.deleteLater()
+            self._sink = None
+        self._io = None
+        self._device = None
+
+    def _ensure_sink(self) -> bool:
+        if self._sink is not None:
+            if (
+                self._sink.state().value != QAudio.State.StoppedState.value
+                and self._sink.error().value == QAudio.Error.NoError.value
+                and self._io is not None
+            ):
+                return True
+            self._teardown_sink()
         if self._device is None:
             self._device = QMediaDevices.defaultAudioOutput()
             if self._device.isNull() or not self._device.isFormatSupported(self._format):
                 self._available = False
+                return False
+        self._sink = QAudioSink(self._device, self._format, self)
+        self._sink.setVolume(0.45)
+        self._sink.setBufferSize(_BUFFER_BYTES)
+        self._io = self._sink.start()
+        if self._io is None:
+            self._teardown_sink()
+            self._available = False
+            return False
+        return True
+
+    def play(self, kind: str) -> None:
+        if self.muted or not self._available or not self._unlocked:
+            return
+        cooldown = _THROTTLE_SECONDS.get(kind)
+        if cooldown is not None:
+            now = time.monotonic()
+            if now - self._last_played.get(kind, 0.0) < cooldown:
                 return
-        if len(self._voices) >= 6:
-            self._retire(self._voices[0])
-        data = QBuffer(self)
-        pcm = _sample(kind)
-        data.setData(QByteArray(pcm))
-        data.open(QIODevice.OpenModeFlag.ReadOnly)
-        sink = QAudioSink(self._device, self._format, self)
-        sink.setVolume(0.45)
-        voice = (kind, sink, data)
-        self._voices.append(voice)
-        sink.start(data)
-        cleanup = QTimer(sink)
-        cleanup.setSingleShot(True)
-        cleanup.timeout.connect(lambda: self._retire(voice))
-        cleanup.start(round(len(pcm) / 2 / _SAMPLE_RATE * 1000) + 220)
+            self._last_played[kind] = now
+        if kind in _PULSE_KINDS:
+            self.triggered.emit(kind)
+        if not self._ensure_sink():
+            return
+        if len(self._voices) >= _MAX_VOICES:
+            self._voices.pop(0)
+        self._voices.append([kind, _get_pcm(kind), 0])
+        self._pump()
+        if self._voices and not self._pump_timer.isActive():
+            self._pump_timer.start()
+
+    def _pump(self) -> None:
+        if not self._voices or self._sink is None or self._io is None:
+            self._pump_timer.stop()
+            return
+        if (
+            self._sink.state().value == QAudio.State.StoppedState.value
+            or self._sink.error().value != QAudio.Error.NoError.value
+        ):
+            if not self._ensure_sink():
+                self._voices.clear()
+                self._pump_timer.stop()
+                return
+        free_samples = self._sink.bytesFree() // 2
+        if free_samples <= 0:
+            return
+        chunk = min(free_samples, 2048)
+        if len(self._voices) == 1:
+            voice = self._voices[0]
+            pcm, offset = voice[1], voice[2]
+            end = min(len(pcm), offset + chunk)
+            out = pcm[offset:end].tobytes()
+            voice[2] = end
+            if end >= len(pcm):
+                self._voices.clear()
+        else:
+            mix = [0] * chunk
+            max_len = 0
+            alive: list[list] = []
+            for voice in self._voices:
+                pcm, offset = voice[1], voice[2]
+                avail = min(chunk, len(pcm) - offset)
+                if avail > max_len:
+                    max_len = avail
+                for i in range(avail):
+                    mix[i] += pcm[offset + i]
+                voice[2] = offset + avail
+                if voice[2] < len(pcm):
+                    alive.append(voice)
+            self._voices = alive
+            out = array("h", (32767 if s > 32767 else (-32768 if s < -32768 else s) for s in mix[:max_len])).tobytes()
+        if not self._voices and out:
+            out += _SILENCE_TAIL
+        if out:
+            self._io.write(out)
+        if not self._voices:
+            self._pump_timer.stop()
 
     def stop(self, kind: str | None = None) -> None:
-        for voice in tuple(self._voices):
-            if kind is None or kind == voice[0]:
-                self._retire(voice)
+        if kind is None:
+            self._voices.clear()
+        else:
+            self._voices = [v for v in self._voices if v[0] != kind]
+        if not self._voices:
+            self._pump_timer.stop()
 
-    def _retire(self, voice: tuple[str, QAudioSink, QBuffer]) -> None:
-        if voice in self._voices:
-            self._voices.remove(voice)
-            _, sink, buffer = voice
-            sink.stop()
-            buffer.close()
-            sink.deleteLater()
-            buffer.deleteLater()
+    def close(self) -> None:
+        self._pump_timer.stop()
+        self._voices.clear()
+        self._teardown_sink()

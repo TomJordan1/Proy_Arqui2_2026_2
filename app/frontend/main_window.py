@@ -64,9 +64,20 @@ class MainWindow(QMainWindow):
         self._last_state = None
         self._last_visual = None
         self._last_error = None
+        self._last_popover_sig = None
+        self._last_count: int | None = None
+        self._last_diag = object()
+        self._last_explanation = ""
+        self._last_pc_text = ""
+        self._last_history_text = ""
+        self._last_phase = -2
         self._replay_index = 0
         self.replay_timer = QTimer(self)
         self.replay_timer.timeout.connect(self._replay_next)
+        self._render_timer = QTimer(self, interval=35, singleShot=True)
+        self._render_timer.timeout.connect(self._render)
+        self._fit_timer = QTimer(self, interval=60, singleShot=True)
+        self._fit_timer.timeout.connect(self._fit_height)
         self.setWindowTitle("TIKU — Simulador RV32I")
         self.setMinimumSize(1280, 720)
         self.resize(1440, 810)
@@ -115,7 +126,7 @@ class MainWindow(QMainWindow):
         self._esc_shortcut.activated.connect(self._escape)
         self._undo_shortcut = QShortcut(QKeySequence.StandardKey.Undo, self)
         self._undo_shortcut.activated.connect(self._undo)
-        self.session.changed.connect(self._render)
+        self.session.changed.connect(self._schedule_render)
         self._refresh_programs()
         self._load_record(next(iter(self._examples.values())), prepare=True)
 
@@ -242,9 +253,8 @@ class MainWindow(QMainWindow):
         self.track.remove.connect(lambda index: self._erase_tile(index, True))
         layout.addWidget(self.track, 1)
         self.listing = AssemblyView()
-        self.listing.setFixedHeight(118)
         self.listing.clicked.connect(lambda index: self.track.follow(index.row()))
-        self.builder_dock = BottomDockWidget(self.listing, self.tutor)
+        self.builder_dock = BottomDockWidget(self.listing, self.tutor, self._catalogue, self.audio.play)
         self.builder_dock.panel.accept_requested.connect(self._accept_proposal)
         layout.addWidget(self.builder_dock)
         return panel
@@ -390,6 +400,7 @@ class MainWindow(QMainWindow):
         self._sync_selector()
 
     def _may_leave(self) -> bool:
+        self.track.flush_edits()
         if self._baseline == self.session.draft:
             return True
         options = QMessageBox.StandardButton
@@ -422,6 +433,7 @@ class MainWindow(QMainWindow):
             self._load_record(SavedProgram("", ProgramDraft()))
 
     def _save_program(self) -> bool:
+        self.track.flush_edits()
         is_saved = self.program_id in self._saved
         start = self.session.draft.title
         if self.program_id in self._examples:
@@ -465,6 +477,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _duplicate_program(self) -> None:
+        self.track.flush_edits()
         title, ok = QInputDialog.getText(self, "Duplicar programa", "Nombre de la copia en Mis programas",
                                          text=f"{self.session.draft.title} (copia)")
         if not ok:
@@ -480,6 +493,7 @@ class MainWindow(QMainWindow):
         self.toast.post("Copia guardada en Mis programas.")
 
     def _rename_program(self) -> None:
+        self.track.flush_edits()
         current = self._saved.get(self.program_id)
         if current is None:
             return
@@ -498,6 +512,7 @@ class MainWindow(QMainWindow):
         self.toast.post("Programa renombrado.")
 
     def _delete_program(self) -> None:
+        self.track.flush_edits()
         current = self._saved.get(self.program_id)
         if current is None:
             return
@@ -529,6 +544,7 @@ class MainWindow(QMainWindow):
         return self.session.state != SessionState.RUNNING and not self.cleaner.busy and not self.cleaner.eraser
 
     def _drop_tile(self, mnemonic: Mnemonic, origin: int | None, slot: int) -> int | None:
+        self.track.flush_edits()
         tiles = list(self.session.draft.tiles)
         if origin is None:
             if len(tiles) >= MAX_INSTRUCTIONS:
@@ -570,6 +586,7 @@ class MainWindow(QMainWindow):
                 self.track.rows[new_index].grip.setFocus()
 
     def _erase_tile(self, index: int, record: bool) -> None:
+        self.track.flush_edits()
         tiles = self.session.draft.tiles
         if 0 <= index < len(tiles) and self.session.state != SessionState.RUNNING:
             self._set_tiles(tiles[:index] + tiles[index + 1:], undo=record)
@@ -581,6 +598,7 @@ class MainWindow(QMainWindow):
         self.toast.post("Ficha devuelta a la caja.", undo=True)
 
     def _clear_tiles(self) -> None:
+        self.track.flush_edits()
         self._set_tiles((), undo=True)
         self.toast.post("Todas las fichas eliminadas.", undo=True)
 
@@ -589,16 +607,24 @@ class MainWindow(QMainWindow):
         self.tutor.ask("Explica la causa del diagnóstico del simulador y dame una pista para corregirlo.", DETAIL)
 
     def _accept_proposal(self, preview: ProposalPreview) -> None:
+        self.track.flush_edits()
         if self.cleaner.busy or preview is not self.tutor.preview:
             return
+        start_slot = len(self.session.draft.tiles) if preview.mode == "append" else 0
         if self.session.accept_proposal(preview):
             self._stop_auxiliary()
             self.tutor.dismiss_preview(accepted=True)
+            self.audio.play("snap")
+            if self.track.rows:
+                target = min(start_slot, len(self.track.rows) - 1)
+                self.track.follow(target)
+                animate_tile_land(self.root, self.track, target, self.particles)
             self.toast.post("Fichas insertadas.", undo=True)
         else:
             self.toast.post("El borrador cambió o está en ejecución. Revisa la propuesta.")
 
     def _undo(self) -> None:
+        self.track.flush_edits()
         if self.session.state == SessionState.RUNNING or self.cleaner.busy:
             return
         self._stop_auxiliary()
@@ -621,11 +647,13 @@ class MainWindow(QMainWindow):
         self.cleaner.set_eraser_mode(False)
 
     def _prepare(self) -> None:
+        self.track.flush_edits()
         self._stop_auxiliary()
         self.audio.play("uiClick")
         self.session.prepare()
 
     def _step(self) -> None:
+        self.track.flush_edits()
         self.audio.unlock()
         self.replay_timer.stop()
         self.dragger.cancel()
@@ -647,6 +675,7 @@ class MainWindow(QMainWindow):
             self.audio.play(f"phase{phase}")
 
     def _run_toggle(self) -> None:
+        self.track.flush_edits()
         self.audio.unlock()
         if self.session.state == SessionState.RUNNING:
             self.audio.play("pause")
@@ -699,13 +728,13 @@ class MainWindow(QMainWindow):
         self.mute.setIcon(self._vol_on if enabled else self._vol_off)
 
     def _pulse_mute(self) -> None:
-        self.mute.setProperty("soundPop", True)
-        refresh_style(self.mute)
+        if self.mute.iconSize().width() != 19:
+            self.mute.setIconSize(QSize(19, 19))
         self._mute_pulse_timer.start(200)
 
     def _end_mute_pulse(self) -> None:
-        self.mute.setProperty("soundPop", False)
-        refresh_style(self.mute)
+        if self.mute.iconSize().width() != 16:
+            self.mute.setIconSize(QSize(16, 16))
 
     def _hide_guide(self) -> None:
         self._step_mode = False
@@ -822,6 +851,15 @@ class MainWindow(QMainWindow):
             button.setEnabled(not running and trace_available)
         self.builder_dock.panel.set_editable(not locked, self.session.program_version)
 
+    def _schedule_render(self) -> None:
+        if self.session.state == SessionState.RUNNING:
+            if not self._render_timer.isActive():
+                self._render_timer.start()
+            return
+        if self._render_timer.isActive():
+            self._render_timer.stop()
+        self._render()
+
     def _render(self) -> None:
         state = self.session.state
         trace = self.session.current_trace
@@ -839,7 +877,10 @@ class MainWindow(QMainWindow):
                 self.audio.play("done")
             self._last_state = state
 
-        self.count.setText(f"{len(self.session.draft.tiles)} / 256")
+        tile_count = len(self.session.draft.tiles)
+        if tile_count != self._last_count:
+            self._last_count = tile_count
+            self.count.setText(f"{tile_count} / 256")
         self.track.set_tiles(self.session.draft.tiles)
         diagnostic = self.session.diagnostic
         if diagnostic is None and self.session.draft.tiles and self.session.listing.diagnostics:
@@ -849,14 +890,19 @@ class MainWindow(QMainWindow):
         self.track.mark(pc, executed, fault)
         follow = not executing or self.speed.currentText() != "Rápido"
         self.listing.render_state(self.session.listing, pc, executed, fault, follow)
-        self.builder_dock.set_diagnostic(diagnostic)
-        self.diagnostic_bar.setVisible(diagnostic is not None and diagnostic.code != "E_EMPTY")
-        if diagnostic:
-            self.diagnostic_label.setText(diagnostic.code)
-            self.diagnostic_label.setToolTip(diagnostic.message)
+        if diagnostic != self._last_diag:
+            self._last_diag = diagnostic
+            self.builder_dock.set_diagnostic(diagnostic)
+            self.diagnostic_bar.setVisible(diagnostic is not None and diagnostic.code != "E_EMPTY")
+            if diagnostic:
+                self.diagnostic_label.setText(diagnostic.code)
+                self.diagnostic_label.setToolTip(diagnostic.message)
         next_pc = trace.pc_after if trace else pc
-        self.pc_value.setText(f"0x{pc:04X} → 0x{next_pc:04X}")
-        self.pc_value.setToolTip(f"Origen 0x{trace.pc_before:04X} → destino 0x{trace.pc_after:04X}" if trace else "")
+        pc_text = f"0x{pc:04X} → 0x{next_pc:04X}"
+        if pc_text != self._last_pc_text:
+            self._last_pc_text = pc_text
+            self.pc_value.setText(pc_text)
+            self.pc_value.setToolTip(f"Origen 0x{trace.pc_before:04X} → destino 0x{trace.pc_after:04X}" if trace else "")
         written = phase == 3
         if self.pc_value.property("written") != written:
             self.pc_value.setProperty("written", written)
@@ -878,30 +924,42 @@ class MainWindow(QMainWindow):
         else:
             message = "Añade fichas desde la biblioteca o carga un programa."
         self._last_error = self.session.diagnostic
-        self.explanation.setText(message)
-        self.explanation.setToolTip(message)
-        for index, button in enumerate(self.phase_buttons):
-            button.setChecked(index == phase)
-            p_state = "active" if index == phase else ("done" if phase > index else "idle")
-            if button.property("phaseState") != p_state:
-                button.setProperty("phaseState", p_state)
-                refresh_style(button)
+        if message != self._last_explanation:
+            self._last_explanation = message
+            self.explanation.setText(message)
+            self.explanation.setToolTip(message)
+        if phase != self._last_phase:
+            self._last_phase = phase
+            for index, button in enumerate(self.phase_buttons):
+                button.setChecked(index == phase)
+                p_state = "active" if index == phase else ("done" if phase > index else "idle")
+                if button.property("phaseState") != p_state:
+                    button.setProperty("phaseState", p_state)
+                    refresh_style(button)
         step, total = self.session.history_position
-        self.history_label.setText(f"Paso {step} / {total}")
+        history_text = f"Paso {step} / {total}"
+        if history_text != self._last_history_text:
+            self._last_history_text = history_text
+            self.history_label.setText(history_text)
         if follow and (pc, executed) != self._last_visual:
             self.track.follow((pc if pc // 4 < len(self.track.rows) else executed or pc) // 4)
         self._last_visual = (pc, executed)
         self.datapath.render_state(trace, phase, pc, _PACKET_MS[self.speed.currentText()] if follow else 0)
         self.state_panel.render_state(self.session.visible_snapshot, trace, follow)
         self._refresh_guide()
-        if self.popover.key:
-            key = self.popover.key
-            self.popover.show_for(key, *self.datapath.details(key), self.datapath.anchor(key))
+        if self.popover.isVisible() and self.popover.key:
+            popover_sig = (trace, phase, pc)
+            if popover_sig != self._last_popover_sig:
+                self._last_popover_sig = popover_sig
+                key = self.popover.key
+                self.popover.show_for(key, *self.datapath.details(key), self.datapath.anchor(key))
+        else:
+            self._last_popover_sig = None
         self._refresh_controls()
 
     def eventFilter(self, watched, event) -> bool:
         if watched is self.root and event.type() == QEvent.Type.Resize and hasattr(self, "guide"):
-            QTimer.singleShot(0, self, self._fit_height)
+            self._fit_timer.start()
             QTimer.singleShot(0, self, self._place_guide)
             self.toast.place()
             self._place_inspector()
@@ -919,7 +977,7 @@ class MainWindow(QMainWindow):
             self.session.pause()
             self.datapath.animator.stop()
             self.tutor.cancel()
-            self.audio.stop()
+            self.audio.close()
             event.accept()
         else:
             event.ignore()

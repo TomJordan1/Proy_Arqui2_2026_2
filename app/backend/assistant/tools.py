@@ -27,7 +27,7 @@ _TILES = {
 }
 _FIELDS = {
     DETAIL: (
-        "Consulta solo la captura real. Para memoria usa start con dirección decimal alineada "
+        "Consulta el estado real del simulador. Para memoria usa start con dirección decimal alineada "
         "(4096 a 5116) y words entre 1 y 32. Para historial usa last_n de 1 a 8. "
         "Para programa usa start como índice de ficha y count hasta 24.",
         {"scope": {"type": "string", "enum": list(_SCOPES)},

@@ -3,7 +3,10 @@ from collections import deque
 import re
 
 from PySide6.QtCore import QUrl, Qt
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextDocumentFragment, QTextFormat
+from PySide6.QtGui import (
+    QColor, QDesktopServices, QFont, QPalette, QTextBlockFormat, QTextCharFormat, QTextCursor,
+    QTextDocument, QTextDocumentFragment, QTextFormat,
+)
 from PySide6.QtWidgets import QApplication, QTextBrowser
 
 from app.backend.contracts import TutorMessage
@@ -35,11 +38,23 @@ def _formatted(text: str) -> QTextDocumentFragment:
             code_cursor.mergeBlockFormat(block_format)
         item = block.begin()
         images = []
+        links = []
         while not item.atEnd():
             fragment = item.fragment()
-            if fragment.isValid() and fragment.charFormat().isImageFormat():
-                images.append((fragment.position(), fragment.length()))
+            if fragment.isValid():
+                span = (fragment.position(), fragment.length())
+                if fragment.charFormat().isImageFormat():
+                    images.append(span)
+                elif fragment.charFormat().isAnchor():
+                    links.append(span)
             item += 1
+        for position, size in links:
+            cursor = QTextCursor(document)
+            cursor.setPosition(position)
+            cursor.setPosition(position + size, QTextCursor.MoveMode.KeepAnchor)
+            link_style = QTextCharFormat()
+            link_style.setForeground(QColor(COLORS["chat-link"]))
+            cursor.mergeCharFormat(link_style)
         for position, size in reversed(images):
             cursor = QTextCursor(document)
             cursor.setPosition(position)
@@ -66,7 +81,12 @@ class TutorHistory(QTextBrowser):
         self.setOpenExternalLinks(False)
         self.anchorClicked.connect(external_link)
         self.setAccessibleName("Historial del Tutor IA")
-        self.setPlaceholderText("Consulta una instrucción, explica el paso o propone un programa.")
+        self.setPlaceholderText("Tutor RV32I listo. Consulta una instrucción, explica el paso o propone un programa.")
+        palette = self.palette()
+        palette.setColor(QPalette.ColorRole.Base, QColor(COLORS["technical"]))
+        palette.setColor(QPalette.ColorRole.Text, QColor(COLORS["technical-text"]))
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(COLORS["technical-muted"]))
+        self.setPalette(palette)
         self.setMinimumHeight(34)
         self._starts: deque[QTextCursor] = deque()
         self._progress: QTextCursor | None = None
@@ -92,10 +112,10 @@ class TutorHistory(QTextBrowser):
         block.setTopMargin(8)
         block.setBottomMargin(3)
         block.setLeftMargin(6)
-        block.setBackground(QColor(COLORS["chat-user"] if source == "Tú" else COLORS["raised"]))
+        block.setBackground(QColor(COLORS["chat-user"] if source == "Tú" else COLORS["chat-reply"]))
         style = QTextCharFormat()
         style.setFontWeight(QFont.Weight.Bold)
-        style.setForeground(QColor(COLORS["code"]))
+        style.setForeground(QColor(COLORS["technical-text"]))
         cursor.insertBlock(block, style)
         cursor.insertText(source)
         body = QTextBlockFormat()
