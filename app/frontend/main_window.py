@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1280, 720)
         self.resize(1440, 810)
         self.logo = QIcon(str(resource_path("public/tiku_logo.svg")))
-        self.setWindowIcon(self.logo)
+        self.setWindowIcon(QIcon(str(resource_path("public/icons/tiku.ico"))))
         self.root = QWidget(objectName="root")
         self.setCentralWidget(self.root)
         self.root.installEventFilter(self)

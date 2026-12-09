@@ -3,8 +3,8 @@ from collections.abc import Callable
 import html
 import re
 
-from PySide6.QtCore import QEasingCurve, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import QIcon, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
@@ -17,6 +17,7 @@ from app.backend.contracts import (
 )
 from app.frontend.editor.listing import AssemblyView
 from app.frontend.styles.theme import FAMILY_COLORS, refresh_style
+from app.paths import resource_path
 
 _COLORS = {
     TutorStatus.UNCONFIGURED: "#CBD5E1", TutorStatus.CONFIGURED: "#93C5FD",
@@ -796,9 +797,15 @@ class BottomDockWidget(QFrame):
         row.addWidget(self.badge)
         row.addStretch()
         self.key_button = _button("Clave", "configureDeepSeek", "Configurar la clave de acceso del Tutor TIKU")
+        self.key_button.setIcon(QIcon(str(resource_path("public/icons/lock.svg"))))
+        self.key_button.setIconSize(QSize(13, 13))
         self.key_button.clicked.connect(self._configure)
         row.addWidget(self.key_button)
+        self._expand_icon = QIcon(str(resource_path("public/icons/expand.svg")))
+        self._restore_icon = QIcon(str(resource_path("public/icons/restore.svg")))
         self.size_button = _button("Ampliar", "expandTutor", "Ampliar o contraer el panel inferior")
+        self.size_button.setIcon(self._expand_icon)
+        self.size_button.setIconSize(QSize(12, 12))
         self.size_button.clicked.connect(self._toggle_size)
         row.addWidget(self.size_button)
         layout.addWidget(header)
@@ -840,6 +847,7 @@ class BottomDockWidget(QFrame):
         self.asm_tab.setChecked(True)
         self.key_button.hide()
         self.size_button.setText("Contraer" if self._asm_expanded else "Ampliar")
+        self.size_button.setIcon(self._restore_icon if self._asm_expanded else self._expand_icon)
         self._animate_height(_ASM_EXPANDED_H if self._asm_expanded else _ASM_NORMAL_H)
 
     def show_tutor(self, checked: bool = False, *, expand: bool | None = None, play_sound: bool = False) -> None:
@@ -852,6 +860,7 @@ class BottomDockWidget(QFrame):
         self.tutor_tab.setChecked(True)
         self.key_button.show()
         self.size_button.setText("Contraer" if self._tutor_expanded else "Ampliar")
+        self.size_button.setIcon(self._restore_icon if self._tutor_expanded else self._expand_icon)
         self._animate_height(_TUTOR_EXPANDED_H if self._tutor_expanded else _TUTOR_NORMAL_H)
         self.panel.set_expanded(self._tutor_expanded)
         if previous is not self.panel:
