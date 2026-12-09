@@ -68,16 +68,15 @@ Tipos usados por el proyecto:
 
 Cada commit debe contener un bloque lógico verificable y no mezclar cambios no relacionados entre backend, frontend y documentación. Ejemplos: `fix(core): proteger escritura en registro x0`, `update(datapath): sincronizar pc en fase 4`, `docs(readme): agregar badges de tecnologias`.
 
-Las ramas seguirán una nomenclatura compatible con Gitflow en `kebab-case` después del prefijo:
+La primera versión se integra en `main`. A partir de esa entrega, crea cada rama de trabajo desde la versión actualizada de `main`. Escribe el nombre en `kebab-case` después del prefijo.
 
 - `main`: versión estable lista para entrega y compilación `.exe`.
-- `develop`: integración de cambios antes de congelar una entrega.
 - `feature/<nombre>`: módulo o bloque de trabajo nuevo (por ejemplo, `feature/backend-core`, `feature/frontend-datapath`).
-- `fix/<nombre>`: corrección no urgente sobre la línea de desarrollo.
-- `release/<versión>`: preparación de una versión candidata (por ejemplo, `release/v1.0`).
-- `hotfix/<nombre>`: corrección urgente sobre `main`.
+- `fix/<nombre>`: corrección de un error.
+- `refactor/<nombre>`: cambio de estructura que conserva el comportamiento.
+- `docs/<nombre>`: actualización de documentación.
 
-La rama principal vigente del repositorio es `main`. Las ramas temporales se crean para aislar el trabajo de backend, frontend y documentación, y se integran tras pasar las pruebas.
+Ejecuta las pruebas e integra los cambios posteriores a través de un pull request.
 
 ## 7. Convenciones para Código Python 3 y PySide6
 
