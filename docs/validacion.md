@@ -1,6 +1,58 @@
-# Validación de TIKU 1.0
+# Validación de TIKU 1.1
 
-## Resultados del 8 de diciembre de 2026
+## Segunda fase
+
+El desarrollo parte de `main` en `10c15cc`. La rama `feature/deepseek-tutor` incorpora las cuatro etapas del tutor descritas en la [SRS 0.8](srs_simulador_rv32i_v0_8.md) y el [contrato v1.6](contrato_de_arquitectura_y_api_interna_v1_6.md). La fase aprobó RF-17 a RF-20, RNF-12 y RNF-13 y las reglas RN-10 a RN-13.
+
+| Comprobación en Windows 11 x64 | Resultado observado |
+| --- | --- |
+| Regresión de la versión de partida | 71 pruebas aprobadas en 15,04 s. |
+| Suite de TIKU 1.1 con Qt nativo | 107 pruebas aprobadas en 22,00 s. |
+| Ejecución rápida con QTimer | 10 000 instrucciones en 11,327 s. La pausa se confirmó en 8,21 ms. |
+| Suite final desde el script de Windows | 109 pruebas aprobadas en 21,03 s. QTimer completó 10 000 instrucciones en 11,352 s y confirmó la pausa en 2,31 ms. |
+| Fuente y paquete en Windows UI Automation | Salida Paso 3 / 3, estado Finalizado, `x3 = 12` y `PC = 0x000C`. La ejecución del paquete se hizo con PATH limitado a Windows. |
+| Seis ejemplos del paquete | Finalizado en 3, 11, 4, 10, 5 y 6 pasos respectivamente, mediante Windows UI Automation. |
+| Campo de clave en el paquete | Se abrió Tutor IA → Clave y Windows UI Automation identificó un campo de contraseña. |
+| Comunicación con DeepSeek | Saldo disponible y respuestas auténticas de deepseek-flash desde el código y desde TIKU.exe. |
+
+El paquete de esta prueba pesa **57 669 951 bytes**. La máquina de desarrollo ya tiene Python. La copia del ejecutable se abrió con PATH limitado y sin variables de configuración de Python. La evaluación en otro Windows sin Python ni red y las pruebas con estudiantes siguen pendientes.
+
+SHA-256 de `dist/TIKU.exe`
+
+~~~text
+718f25128e4b6569ba9ea35e66559a429cb4b0af22447847caecfab93e2ea517
+~~~
+
+## Tutor IA con transporte simulado
+
+| Requisito o regla | Prueba local |
+| --- | --- |
+| RF-17, RN-13 | El tutor se activa desde la base del constructor. Alterna entre compacto y ampliado, y conserva el historial tras borrado, limpieza global y devolución. |
+| RF-18, CU-08 | Se verificó que las consultas a una instrucción, un diagnóstico o un paso se anclen a la instantánea, fase y versión inspeccionadas. Al navegar hacia atrás, el tutor recibe trazas hasta el paso elegido. |
+| RF-19, CU-09, RN-10 a RN-12 | Los mocks prueban el rechazo de mnemónicos ajenos al catálogo y registros u operandos inválidos. El ensamblador verifica la vista previa. Descartar no cambia el borrador. Aceptar revalida la versión, inserta las fichas y permite deshacer. |
+| RF-20 | Se probaron metas en registro y memoria, hasta tres pistas graduales y verificación mediante resultados de ejecución. |
+| RNF-12 | Se probaron credenciales ficticias en memoria y DPAPI, retiro, sustitución, petición HTTPS al dominio único, cancelación, plazo total de 15 s y fallos de autenticación, saldo, red, frecuencia y formato. |
+| RNF-13 | Se verificaron el máximo de seis intercambios, dos herramientas, memoria acotada y caché local. Las definiciones se identifican como Referencia local. |
+
+Archivos de prueba `tests/test_deepseek_client.py`, `tests/test_tutor.py` y `tests/test_tutor_ui.py`. Las pruebas de solicitud inspeccionan un Qt QNetworkRequest con clave ficticia y simulan la respuesta del servidor. Las pruebas de escritorio usan controles Qt reales. El motor permanece disponible mientras una petición está activa.
+
+## Ensayo con la API oficial de DeepSeek
+
+El 9 de diciembre de 2026, la ejecución integral desde el código fuente obtuvo nueve respuestas HTTPS exitosas, incluida la comprobación de saldo. El servicio indicó el modelo deepseek-flash. La prueba se repitió después de ajustar el formato de los objetivos de los ejercicios y de mover la guía flotante para dejar libres los controles de la vista previa.
+
+| Prueba | Resultado observado |
+| --- | --- |
+| Comprobar saldo | La API respondió e indicó saldo disponible. |
+| Explicar paso | Se invocó get_simulator_detail en Escritura del tercer paso. La explicación identificó x3 = 12 y el PC 0x000C. [Captura de la consulta](../public/evidencias/07_deepseek_consulta.png) |
+| Generación | Se invocó propose_tiles_preview. El ensamblador validó tres fichas y el borrador se conservó hasta la aceptación. La ejecución posterior confirmó x2 = 7, x3 = 5 y x5 = 12. [Captura antes de aceptar](../public/evidencias/08_deepseek_propuesta.png) |
+| Ejercicio y pistas | El servicio devolvió una meta entera válida y tres pistas distintas. Comprobar confirmó el objetivo en el estado del motor. [Captura de la pista y la comprobación](../public/evidencias/09_deepseek_ejercicio.png) |
+| TIKU.exe | Con PATH limitado a Windows, la compilación final admitió una clave en el campo enmascarado, confirmó saldo y respondió una consulta contextual auténtica. |
+
+La [captura del campo vacío](../public/evidencias/05_configurar_deepseek.png) documenta la configuración. La [referencia local](../public/evidencias/06_referencia_local.png) se obtuvo sin consulta al proveedor. El [diagrama editable](../public/diagramas/tutor_deepseek.svg) presenta la fachada y el flujo de la vista previa.
+
+## Resultados de la línea base TIKU 1.0
+
+### Resultados del 8 de diciembre de 2026
 
 Windows 11 26H2 de 64 bits, compilación 26300, Intel Core i9-14900HX, Python 3.12.14, Qt 6.12.1, pytest 9.2.0 y PyInstaller 6.22.3.
 
@@ -19,7 +71,7 @@ SHA-256 de dist/TIKU.exe
 638908d91d416e98704b199a36bc21517bcbc8e728e23dbe15810d49a7ce99b4
 ~~~
 
-## Cobertura
+### Cobertura
 
 | SRS 0.8 | Verificación |
 | --- | --- |
@@ -31,9 +83,9 @@ SHA-256 de dist/TIKU.exe
 | RNF-02, 03 y 07 | Se ejecutaron inspecciones a 1280 × 720, controles de teclado, foco, contraste de fichas y una muestra de pintado. La validación de accesibilidad y fluidez por dispositivo queda abierta. |
 | RNF-05, 06, 08, 09 y 11 | Se comprobaron semántica y codificación, presupuesto de tiempo, núcleo independiente de Qt, catálogo único y estado coherente. |
 | RNF-01, 04 y 10 | Pendientes la prueba con estudiantes y la ejecución de los seis ejemplos del paquete en un Windows limpio, con la red desactivada y sin Python instalado. |
-| RF-17 a RF-20, RNF-12 y RNF-13 | Tutor conectado y sus criterios de validación para una propuesta posterior. |
+| RF-17 a RF-20, RNF-12 y RNF-13 | Requisitos del tutor incorporados durante la fase 2. |
 
-## Resultados de los ejemplos
+### Resultados de los ejemplos
 
 Se observaron los mismos estados arquitectónicos finales con Paso y Ejecutar.
 
@@ -46,11 +98,11 @@ Se observaron los mismos estados arquitectónicos finales con Paso y Ejecutar.
 | Bifurcación condicional | 5 | 0x001C | x3 = x4 = 1 |
 | Subrutina y retorno | 6 | 0x0018 | x1 = 4, x5 = 9, x6 = x7 = 10 |
 
-## Referencias y decisiones de implementación
+### Referencias y decisiones de implementación
 
 - La SRS 0.8 y el contrato v1.6 sustituyen el editor de texto y el paso por instrucción del primer avance. El constructor produce un listado de solo lectura y Paso recorre una fase por clic. El motor confirma la instrucción al crear la traza. El PC visible conserva el origen hasta WB.
 - Se respetaron las coordenadas de los ocho bloques y de los 15 buses del prototipo v7. El tamaño de la guía sigue los 500 × 92 del contrato y de la SRS. La guía visual menciona también 510 × 92.
-- El prototipo muestra una demostración del tutor en el constructor. La entrega implementa la guía determinista de la línea base. El audio se sintetiza con Qt Multimedia en lugar de Web Audio.
+- El prototipo muestra una demostración del tutor en el constructor. La línea base implementó la guía determinista. La fase 2 integra el tutor permanente en la misma área. El audio se sintetiza con Qt Multimedia en lugar de Web Audio.
 - El video de referencia dura 44,20 s. La secuencia muestra ejecución de memoria, devolución de una ficha, carga de limpieza, borrado y arrastre, suma fase por fase y retorno de una subrutina. El canal de audio presenta ráfagas y tonos asociados a esas acciones.
 - Las [capturas de suma](../public/evidencias/01_suma_escritura.png), [memoria](../public/evidencias/02_memoria_inspector.png) y [arrastre](../public/evidencias/03_constructor_arrastre.png) se tomaron de la aplicación Qt. Los [diagramas SVG](../public/diagramas) conservan sus formas y textos editables.
 

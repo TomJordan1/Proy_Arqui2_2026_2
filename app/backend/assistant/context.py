@@ -1,0 +1,127 @@
+"""Contexto acotado y congelado para una consulta al tutor."""
+from collections.abc import Iterable
+from dataclasses import asdict
+import json
+import re
+import unicodedata
+
+from app.backend.contracts import DATA_BASE, DATA_SIZE, ListingRow, SimulationView, StepTrace
+from app.backend.core.catalog import INSTRUCTION_CATALOG
+
+_PHASES = ("IF", "ID", "EX", "WB")
+_FIXED = {
+    "x0": "x0 está cableado a cero. Leerlo devuelve 0 y escribir en él descarta el resultado. "
+          "Una carga a x0 conserva la comprobación de alineación y rango.",
+    "pc": "El PC contiene una dirección de byte. El avance secuencial suma cuatro. "
+          "La vista de TIKU muestra el PC de origen durante IF, ID y EX y el destino durante WB.",
+    "little endian": "En little-endian, la dirección más baja almacena el byte menos significativo. "
+                     "Por ejemplo, la palabra 0x00000123 ocupa los bytes 23 01 00 00.",
+}
+_MAP = ("TIKU usa x0 a x31, IMEM 0x0000–0x03FF y DMEM little-endian 0x1000–0x13FF, "
+        "con palabras alineadas a 4 bytes y módulo 2³². Los saltos directos usan etiquetas, "
+        "JALR pone a cero el bit 0 y un salto tomado exige una instrucción cargada. "
+        "Usa mnemónicos del catálogo, con registros numéricos y sin pseudoinstrucciones ni directivas.")
+
+
+def compact_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+class KnowledgeBase:
+    def __init__(self) -> None:
+        self._definitions = dict(_FIXED)
+        for spec in INSTRUCTION_CATALOG.values():
+            self._definitions[spec.mnemonic.value] = (
+                f"{spec.mnemonic.upper()} · formato {spec.format}\n"
+                f"{spec.mnemonic} {spec.syntax}\n{spec.description}"
+            )
+        self.catalogue = "\n".join(
+            f"{spec.mnemonic} {spec.syntax} ({spec.format}): {spec.description}"
+            for spec in INSTRUCTION_CATALOG.values()
+        )
+
+    def definition(self, question: str) -> str | None:
+        normalized = "".join(c for c in unicodedata.normalize("NFD", question.casefold())
+                             if not unicodedata.combining(c))
+        normalized = " ".join(re.sub(r"[¿?¡!.,:‹›«»\x60]", " ", normalized).split()).replace("little-endian", "little endian")
+        if normalized in ("por que x0 nunca cambia", "por que x0 siempre es cero"):
+            return _FIXED["x0"]
+        exact = re.fullmatch(r"(?:(?:define|que es|que hace|explica)\s+)?"
+                             r"(?:(?:la instruccion|el registro|el)\s+)?([a-z0-9 ]+)", normalized)
+        return self._definitions.get(exact[1]) if exact else None
+
+    @property
+    def model_rules(self) -> str:
+        return _MAP + "\nCatálogo único:\n" + self.catalogue
+
+
+class ContextManager:
+    @staticmethod
+    def compact(view: SimulationView) -> dict:
+        start = max(0, view.visual_pc // 4 - 5)
+        if len(view.listing.rows) <= 12:
+            start = 0
+        memory = {}
+        for i in range(0, DATA_SIZE, 4):
+            value = int.from_bytes(view.snapshot.memory[i:i + 4], "little")
+            if value:
+                memory[f"0x{DATA_BASE + i:04X}"] = value
+                if len(memory) == 16:
+                    break
+        return {
+            "estado": view.state.value,
+            "version": view.snapshot.program_version,
+            "paso": view.snapshot.step,
+            "ultimo_paso_confirmado": view.confirmed.step,
+            "fase": _PHASES[view.phase_index] if 0 <= view.phase_index < 4 else None,
+            "pc_visible": f"0x{view.visual_pc:04X}",
+            "pc_confirmado_en_esta_traza": f"0x{view.snapshot.pc:04X}",
+            "registros_no_nulos": {f"x{i}": value for i, value in enumerate(view.snapshot.registers) if value},
+            "memoria_no_nula": memory,
+            "programa": {"total_fichas": len(view.draft.tiles), "desde_ficha": start,
+                         "filas": [ContextManager.row(row) for row in view.listing.rows[start:start + 12]]},
+            "traza": ContextManager.trace(view.trace, view.phase_index) if view.trace else None,
+            "diagnostico": asdict(view.diagnostic) if view.diagnostic else (
+                asdict(view.listing.diagnostics[0]) if view.listing.diagnostics else None),
+        }
+
+    @staticmethod
+    def row(row: ListingRow) -> dict:
+        return {
+            "pc": f"0x{row.pc:04X}", "linea": row.line, "asm": row.assembly[:144],
+            "palabra": f"0x{row.word:08X}" if row.word is not None else None,
+            "etiquetas": [label[:48] for label in row.labels[:3]],
+        }
+
+    @staticmethod
+    def trace(trace: StepTrace, phase: int = 3) -> dict:
+        return {
+            "paso": trace.snapshot.step,
+            "pc_origen": f"0x{trace.pc_before:04X}",
+            "pc_destino": f"0x{trace.pc_after:04X}",
+            "asm": trace.instruction.assembly[:144],
+            "senales": asdict(trace.signals),
+            "cambio_registro": trace.reg_change,
+            "x0_descartado": trace.x0_discarded,
+            "operacion_alu": trace.alu_operation,
+            "operandos_alu": trace.alu_inputs,
+            "resultado_alu": trace.alu_result,
+            "salto_tomado": trace.branch_taken,
+            "destino_salto": trace.branch_target,
+            "acceso_memoria": asdict(trace.mem_access) if trace.mem_access else None,
+            "explicacion_fase": trace.phases[max(0, min(phase, 3))].explanation_es[:280],
+        }
+
+    @staticmethod
+    def messages(turns: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
+        recent = tuple(turns)[-6:]
+        selected = []
+        size = 0
+        for question, answer in reversed(recent):
+            size += len(question) + len(answer)
+            if size > 4700:
+                break
+            selected.append((question, answer))
+        return [message for question, answer in reversed(selected)
+                for message in ({"role": "user", "content": question},
+                                {"role": "assistant", "content": answer})]

@@ -247,3 +247,56 @@ class BatchResult:
 class SavedProgram:
     program_id: str
     draft: ProgramDraft
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationView:
+    draft: ProgramDraft
+    listing: AssemblyListing
+    snapshot: CpuSnapshot
+    confirmed: CpuSnapshot
+    trace: StepTrace | None
+    diagnostic: Diagnostic | None
+    visual_pc: int
+    phase_index: int
+    state: SessionState
+    history: tuple[StepTrace, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalPreview:
+    mode: Literal["append", "replace"]
+    tiles: tuple[TileNode, ...]
+    explanation_es: str
+    diagnostics: tuple[Diagnostic, ...]
+    program_version: int
+    rows: tuple[ListingRow, ...]
+
+
+class TutorStatus(StrEnum):
+    UNCONFIGURED = "Sin configurar"
+    CONFIGURED = "Clave configurada"
+    CONNECTED = "Conectado"
+    BUSY = "Procesando"
+    OFFLINE = "Sin conexión"
+    ERROR = "Error"
+
+
+@dataclass(frozen=True, slots=True)
+class TutorMessage:
+    source: Literal["Tú", "DeepSeek", "Referencia local", "TIKU"]
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExerciseGoal:
+    kind: Literal["register", "memory"]
+    location: int
+    value: int
+
+
+@dataclass(frozen=True, slots=True)
+class TutorExercise:
+    title: str
+    statement: str
+    goals: tuple[ExerciseGoal, ...]

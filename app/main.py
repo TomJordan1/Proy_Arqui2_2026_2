@@ -5,23 +5,30 @@ from pathlib import Path
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication
 
-from app.backend.session.session_manager import SessionManager
+from app.backend.assistant.controller import AssistantController
+from app.backend.assistant.credentials import CredentialStore
+from app.backend.assistant.deepseek_client import DeepSeekClient
+from app.backend.session.session_manager import SessionManager, SimulationFacade
 from app.backend.storage.programs import ProgramRepository
 from app.frontend.audio.engine import ProceduralAudioEngine
 from app.frontend.main_window import MainWindow
 
 
-def create_window(directory: Path | None = None, sound: bool = True) -> MainWindow:
+def create_window(directory: Path | None = None, sound: bool = True, *,
+                  tutor_client: DeepSeekClient | None = None) -> MainWindow:
     if directory is None:
         data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         directory = Path(data) / "programs"
-    return MainWindow(SessionManager(ProgramRepository(directory)), ProceduralAudioEngine(sound))
+    session = SessionManager(ProgramRepository(directory))
+    assistant = AssistantController(SimulationFacade(session), tutor_client if tutor_client is not None else DeepSeekClient(),
+                                    CredentialStore(directory.parent / "deepseek.dpapi"))
+    return MainWindow(session, ProceduralAudioEngine(sound), assistant)
 
 
 def main() -> int:
     application = QApplication(sys.argv)
     application.setApplicationName("TIKU")
-    application.setApplicationVersion("1.0.0")
+    application.setApplicationVersion("1.1.0")
     application.setStyle("Fusion")
     window = create_window()
     window.show()

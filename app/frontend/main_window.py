@@ -9,13 +9,18 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from app.backend.contracts import MAX_INSTRUCTIONS, Mnemonic, ProgramDraft, SavedProgram, SessionState, TileNode
+from app.backend.assistant.controller import AssistantController
+from app.backend.assistant.tools import DETAIL
+from app.backend.contracts import (
+    MAX_INSTRUCTIONS, Mnemonic, ProgramDraft, ProposalPreview, SavedProgram, SessionState, TileNode,
+)
 from app.backend.session.session_manager import SessionManager
 from app.frontend.audio.engine import ProceduralAudioEngine
 from app.frontend.datapath.view import DatapathView
 from app.frontend.editor.interaction import HoldButton, TileDragController, WorkspaceCleanController
 from app.frontend.editor.listing import AssemblyView
 from app.frontend.editor.tiles import TileTrack, Toolbox
+from app.frontend.editor.tutor_panel import BottomDockWidget
 from app.frontend.inspector.state_panel import StatePanel
 from app.frontend.overlays.cards import BlockInspectorPopover, FloatingStepGuideCard, Toast
 from app.frontend.styles.theme import STYLESHEET, refresh_style
@@ -41,9 +46,11 @@ def _line(host: QWidget, margins: tuple[int, int, int, int], spacing: int = 5) -
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, session: SessionManager, audio: ProceduralAudioEngine) -> None:
+    def __init__(self, session: SessionManager, audio: ProceduralAudioEngine, tutor: AssistantController) -> None:
         super().__init__()
         self.session, self.audio = session, audio
+        self.tutor = tutor
+        self.tutor.setParent(self)
         self._catalogue = session.catalog()
         self._saved = {}
         self._examples = {p.program_id: p for p in session.examples()}
@@ -89,6 +96,8 @@ class MainWindow(QMainWindow):
         self.guide.back_requested.connect(self._guide_back)
         self.guide.phase_requested.connect(self._manual_phase)
         self.guide.dismissed.connect(self._hide_guide)
+        self.builder_dock.tutor_opened.connect(self._hide_guide)
+        self.tutor.response_ready.connect(lambda message: self.audio.play("tutor"))
         self.popover = BlockInspectorPopover(self.root)
         self.toast = Toast(self.root)
         self.toast.undo_requested.connect(self._undo)
@@ -194,17 +203,27 @@ class MainWindow(QMainWindow):
         self.show_clean.toggled.connect(self._toggle_clean)
         self.clean_bar.hide()
         layout.addWidget(self.clean_bar)
+        self.diagnostic_bar = QFrame(objectName="builderDiagnostic")
+        diagnostic = _line(self.diagnostic_bar, (7, 2, 7, 2), 5)
+        self.diagnostic_label = QLabel()
+        self.diagnostic_label.setTextFormat(Qt.TextFormat.PlainText)
+        diagnostic.addWidget(self.diagnostic_label, 1)
+        ask_diagnostic = _button("Pedir pista", "askDiagnostic", "Consultar el error con el tutor")
+        ask_diagnostic.clicked.connect(self._ask_diagnostic)
+        diagnostic.addWidget(ask_diagnostic)
+        self.diagnostic_bar.hide()
+        layout.addWidget(self.diagnostic_bar)
         self.track = TileTrack(self._catalogue, self.session.parse_immediate)
         self.track.edited.connect(self._edit_tile)
         self.track.reorder.connect(self._reorder_tile)
         self.track.remove.connect(lambda index: self._erase_tile(index, True))
         layout.addWidget(self.track, 1)
-        self.listing_title = QLabel("Ensamblador RV32I", objectName="listingTitle")
-        layout.addWidget(self.listing_title)
         self.listing = AssemblyView()
         self.listing.setFixedHeight(118)
         self.listing.clicked.connect(lambda index: self.track.follow(index.row()))
-        layout.addWidget(self.listing)
+        self.builder_dock = BottomDockWidget(self.listing, self.tutor)
+        self.builder_dock.panel.accept_requested.connect(self._accept_proposal)
+        layout.addWidget(self.builder_dock)
         return panel
 
     def _create_processor(self) -> QFrame:
@@ -458,6 +477,20 @@ class MainWindow(QMainWindow):
         self._set_tiles((), undo=True)
         self.toast.post("Todas las fichas eliminadas.", undo=True)
 
+    def _ask_diagnostic(self) -> None:
+        self.builder_dock.show_tutor(expand=True)
+        self.tutor.ask("Explica la causa del diagnóstico del simulador y dame una pista para corregirlo.", DETAIL)
+
+    def _accept_proposal(self, preview: ProposalPreview) -> None:
+        if self.cleaner.busy or preview is not self.tutor.preview:
+            return
+        if self.session.accept_proposal(preview):
+            self._stop_auxiliary()
+            self.tutor.dismiss_preview(accepted=True)
+            self.toast.post("Fichas insertadas.", undo=True)
+        else:
+            self.toast.post("El borrador cambió o está en ejecución. Revisa la propuesta.")
+
     def _undo(self) -> None:
         if self.session.state == SessionState.RUNNING or self.cleaner.busy:
             return
@@ -555,12 +588,20 @@ class MainWindow(QMainWindow):
         if should_show:
             was_visible = self.guide.isVisible()
             self.guide.render_state(trace, phase)
+            self._place_guide()
             self.guide.show()
             if not was_visible:
                 self.audio.play("cardPop")
                 self.guide.raise_()
         else:
             self.guide.hide()
+
+    def _place_guide(self) -> None:
+        tutor_panel = self.builder_dock.panel
+        minimum_left = 0
+        if tutor_panel.isVisible():
+            minimum_left = tutor_panel.mapTo(self.root, tutor_panel.rect().topRight()).x() + 8
+        self.guide.place(minimum_left)
 
     def _inspect(self, key: str, anchor: QPoint) -> None:
         self.popover.show_for(key, *self.datapath.details(key), anchor)
@@ -645,6 +686,7 @@ class MainWindow(QMainWindow):
         self.replay.setEnabled(not running and trace_available)
         for button in self.phase_buttons:
             button.setEnabled(not running and trace_available)
+        self.builder_dock.panel.set_editable(not locked, self.session.program_version)
 
     def _render(self) -> None:
         state = self.session.state
@@ -673,9 +715,11 @@ class MainWindow(QMainWindow):
         self.track.mark(pc, executed, fault)
         follow = not executing or self.speed.currentText() != "Rápido"
         self.listing.render_state(self.session.listing, pc, executed, fault, follow)
-        self.listing_title.setText("Ensamblador RV32I" if not diagnostic or diagnostic.code == "E_EMPTY"
-                                   else f"Ensamblador RV32I   ·   {diagnostic.code}")
-        self.listing_title.setToolTip(diagnostic.message if diagnostic else "")
+        self.builder_dock.set_diagnostic(diagnostic)
+        self.diagnostic_bar.setVisible(diagnostic is not None and diagnostic.code != "E_EMPTY")
+        if diagnostic:
+            self.diagnostic_label.setText(diagnostic.code)
+            self.diagnostic_label.setToolTip(diagnostic.message)
         self.pc_value.setText(f"PC  0x{pc:04X}")
         self.pc_value.setToolTip(f"Origen 0x{trace.pc_before:04X} → destino 0x{trace.pc_after:04X}" if trace else "")
         written = phase == 3
@@ -719,7 +763,7 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched, event) -> bool:
         if watched is self.root and event.type() == QEvent.Type.Resize and hasattr(self, "guide"):
             QTimer.singleShot(0, self, self._fit_height)
-            self.guide.place()
+            QTimer.singleShot(0, self, self._place_guide)
             self.toast.place()
             self._place_inspector()
         return False
@@ -734,6 +778,7 @@ class MainWindow(QMainWindow):
             self._stop_auxiliary()
             self.session.pause()
             self.datapath.animator.stop()
+            self.tutor.cancel()
             self.audio.stop()
             event.accept()
         else:

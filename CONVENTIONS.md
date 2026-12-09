@@ -24,7 +24,7 @@ Todas las rutas del repositorio deben escribirse en minúsculas, sin espacios y 
 
 - **Segregación estricta de carpetas:** el código de aplicación vive únicamente en `app/`, dividido en `app/backend/` y `app/frontend/`; la documentación en `docs/`; los recursos gráficos en `public/`; y las pruebas en `tests/`.
 - **Pureza del motor (`app/backend/core/`):** solo puede utilizar la biblioteca estándar de Python 3. Se prohíbe importar `PySide6` o realizar llamadas de red dentro del núcleo de simulación.
-- **Offline-First y protección `RN-13`:** el 100 % de la simulación RV32I, el datapath interactivo, la guía paso a paso y el audio procedural deben funcionar sin conexión a internet. El Agente Tutor IA (`app/backend/assistant/`, DeepSeek BYOK) es estrictamente opcional, no almacena credenciales en el repositorio y no modifica el programa del usuario sin aprobación explícita.
+- **Offline-First y protección `RN-13`:** el 100 % de la simulación RV32I, el datapath interactivo, la guía paso a paso y el audio procedural deben funcionar sin conexión a internet. El Agente Tutor IA (`app/backend/assistant/`, DeepSeek BYOK) forma parte de la entrega de fase 2. Las consultas remotas se habilitan con una clave propia. Toda modificación del borrador requiere aprobación explícita y las credenciales permanecen fuera del repositorio.
 - **Licencias limpias:** solo se permiten dependencias oficiales con licencias compatibles (PyPI / estándar). Se prohíbe incluir código o binarios de origen no verificado.
 - **Control de cambios:** cualquier ajuste al catálogo de 18 instrucciones RV32I, a los DTOs de `app/backend/contracts.py` o a la geometría del datapath debe reflejarse en los documentos de `docs/` y en `tests/`.
 
