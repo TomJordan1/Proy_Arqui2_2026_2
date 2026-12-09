@@ -1,16 +1,30 @@
-<h1 align="center"> <strong> TIKU </strong> </h1> 
+<h1 align="center"> <strong> TIKU </strong> </h1>
 <h3 align="center"> Tiny Instructions, Knowledge Unlocked </h3>
+
+<p align="center">
+  <img src="https://img.shields.io/static/v1?label=Python&message=3.11&color=3776AB&style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11" />
+  <img src="https://img.shields.io/static/v1?label=PySide6&message=Qt6&color=41CD52&style=for-the-badge&logo=qt&logoColor=white" alt="PySide6 Qt6" />
+  <img src="https://img.shields.io/static/v1?label=RISC-V&message=RV32I&color=283272&style=for-the-badge&logo=riscv&logoColor=white" alt="RISC-V RV32I" />
+  <img src="https://img.shields.io/static/v1?label=Tutor+IA&message=DeepSeek+BYOK&color=4F46E5&style=for-the-badge" alt="Tutor IA DeepSeek BYOK" />
+  <img src="https://img.shields.io/static/v1?label=Pytest&message=Testing&color=0A9EDC&style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest" />
+  <img src="https://img.shields.io/static/v1?label=PyInstaller&message=Windows+EXE&color=1E293B&style=for-the-badge" alt="PyInstaller" />
+  <img src="https://img.shields.io/static/v1?label=Core&message=Offline-First&color=059669&style=for-the-badge" alt="Offline-First" />
+</p>
+
 <hr>
 
-Simulador educativo de procesador RISC-V (RV32I) en escritorio (Python 3 + PySide6), diseñado bajo un paradigma híbrido de fichas arrastrables y ensamblador sincronizado, con datapath planar sin cruces, animación de paquetes por fase (`IF -> ID -> EX·MEM -> WB`), guía pedagógica 100 % offline y empaquetado portable en `.exe`.
+**TIKU** es un simulador educativo de procesador **RISC-V (RV32I)** para escritorio (**Python 3 + PySide6**) que traslada la experiencia táctil, inmediata y *juicy* de **Super Mario Maker** al aprendizaje de arquitectura de computadores. Armar y ejecutar programas en ensamblador se siente como construir un nivel —con fichas con peso e inercia, encaje magnético, retroalimentación sonora procedural y paquetes de datos recorriendo el procesador fase por fase—, sin perder la robustez de un motor RV32I real de 32 bits ni la facilidad de uso de un simulador académico.
+
+Además, incorpora un **Agente Tutor IA** capaz de explicar dinámicamente lo que ocurre en tu ejecución y armar o proponer programas RV32I según lo que le pidas en lenguaje natural, manteniendo el núcleo del simulador 100 % funcional sin conexión.
 
 ## Características principales
 
-- **Subconjunto real RV32I (18 instrucciones):** `add`, `sub`, `and`, `or`, `xor`, `sll`, `srl`, `slt`, `addi`, `andi`, `ori`, `lw`, `jalr`, `sw`, `beq`, `bne`, `lui`, `jal`.
-- **Arquitectura de 32 bits fiel:** banco de registros `x0–x31` (`x0` cableado a `0`), memoria de instrucciones `IMEM` (`0x0000–0x03FF`) y memoria de datos `DMEM` de 1 KiB little-endian (`0x1000–0x13FF`).
-- **Datapath interactivo planar (`960x356`):** 8 bloques clicables, 4 señales LED (`RegW`, `MemR`, `MemW`, `Br/J`), 15 buses ortogonales sin cruces, zoom (`100%–260%`), pan, pantalla completa e inspector en vivo.
-- **Modo paso a paso determinista y offline:** avance fase por fase con `PC` sincronizado en Fase 4 (`WB`), tarjeta flotante arrastrable de explicación sin emojis y retroalimentación sonora procedural.
-- **Paneles de inspección ampliables:** vista de registros y memoria en `Hex / Dec / Bin` con modo `Ampliar`, además de soporte opcional para Tutor IA bajo aislamiento de datos (`RN-13`).
+- **Experiencia táctil y *juicy* estilo *Super Mario Maker*:** caja de herramientas por categorías de instrucción, fichas arrastrables con ranura magnética y reordenamiento fluido, caída suave por gravedad al descartar fuera del carril, limpieza *hold-to-clear* con reacomodo por inercia elástica y audio procedural en cada interacción.
+- **Paradigma híbrido sin fricción (fichas + ensamblador real):** baja la curva de entrada sin ocultar el código verdadero; cada cambio en el carril de fichas se sincroniza al instante con la vista de ensamblador y con ejemplos listos para ejecutar.
+- **Datapath vivo, planar e interactivo (`960x356`):** 8 bloques clicables, 4 señales LED (`RegW`, `MemR`, `MemW`, `Br/J`), 15 buses ortogonales sin cruces, animación de paquetes escalonados por fase (`IF -> ID -> EX·MEM -> WB`) con sonido de lanzamiento y llegada, zoom (`100%–260%`), pan, pantalla completa e inspector en vivo.
+- **Agente Tutor IA integrado (armado y explicación dinámica):** lee el estado real del procesador para explicar qué ocurrió en tus registros o memoria y arma o propone programas RV32I a partir de lo que pides en lenguaje natural, validando cada propuesta contra las 18 instrucciones (DeepSeek BYOK, opcional y aislado bajo `RN-13`).
+- **Robustez arquitectónica RV32I (18 instrucciones reales):** soporta `add`, `sub`, `and`, `or`, `xor`, `sll`, `srl`, `slt`, `addi`, `andi`, `ori`, `lw`, `jalr`, `sw`, `beq`, `bne`, `lui` y `jal` sobre registros reales de 32 bits (`x0–x31` con `x0` cableado a `0`), `IMEM` (`0x0000–0x03FF`) y `DMEM` de 1 KiB little-endian (`0x1000–0x13FF`).
+- **Modo paso a paso 100 % offline e inspección ampliable:** avance fase por fase con `PC` sincronizado en Fase 4 (`WB`), tarjeta flotante arrastrable de explicación sin emojis, paneles de registros y memoria en `Hex / Dec / Bin` con botón `Ampliar` y empaquetado portable en `.exe`.
 
 ## Equipo — Arquitectura del Computador II (Grupo 1)
 
@@ -41,7 +55,7 @@ tiku/
 │   │   ├── core/              # Catálogo RV32I, ensamblador, CPU, memoria y guía offline (sin PySide6)
 │   │   ├── session/           # SessionManager, DraftUndoStack y SimulationFacade
 │   │   ├── storage/           # Persistencia local de programas del usuario
-│   │   └── assistant/         # Módulo opcional Tutor IA (aislado, RN-13)
+│   │   └── assistant/         # Agente Tutor IA (explicación y armado dinámico, DeepSeek BYOK, RN-13)
 │   └── frontend/              # Interfaz de escritorio en PySide6
 │       ├── __init__.py
 │       ├── main_window.py     # Ventana principal, barra superior y dock inferior
