@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="tiku-vol-off-body" x1="7" y1="5" x2="7" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94A3B8"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+  </defs>
+  <path d="M10.4 5.9L6.7 8.8H4.2C3.26 8.8 2.5 9.56 2.5 10.5V13.5C2.5 14.44 3.26 15.2 4.2 15.2H6.7L10.4 18.1C11.12 18.66 12.15 18.15 12.15 17.24V6.76C12.15 5.85 11.12 5.34 10.4 5.9Z" fill="url(#tiku-vol-off-body)"/>
+  <path d="M16 9.5L21 14.5M21 9.5L16 14.5" stroke="#64748B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

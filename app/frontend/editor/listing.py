@@ -6,10 +6,21 @@ from PySide6.QtWidgets import QHeaderView, QTableView
 from app.backend.contracts import AssemblyListing
 
 
+_BG_INVALID = QColor("#713348")
+_BG_ACTIVE = QColor("#1E3A8A")
+_BG_EXECUTED = QColor("#164E63")
+_FG_ACTIVE_PC = QColor("#7DD3FC")
+_FG_ACTIVE = QColor("#FFFFFF")
+_FG_LINE = QColor("#64748B")
+_FG_MUTED = QColor("#94A3B8")
+_FG_TEXT = QColor("#F1F5F9")
+
+
 class ListingModel(QAbstractTableModel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.listing = AssemblyListing(())
+        self._row_cache: list[tuple[str, str, str, str, str]] = []
         self.active = self.executed = self.invalid = None
 
     def rowCount(self, parent=QModelIndex()) -> int:
@@ -26,26 +37,56 @@ class ListingModel(QAbstractTableModel):
     def data(self, index: QModelIndex, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
-        row = self.listing.rows[index.row()]
+        row_idx = index.row()
+        row = self.listing.rows[row_idx]
         if role == Qt.ItemDataRole.BackgroundRole:
             if row.pc == self.invalid:
-                return QColor("#713348")
+                return _BG_INVALID
             if row.pc == self.active:
-                return QColor("#21496A")
+                return _BG_ACTIVE
             if row.pc == self.executed:
-                return QColor("#24424A")
+                return _BG_EXECUTED
+        elif role == Qt.ItemDataRole.ForegroundRole:
+            col = index.column()
+            if row.pc == self.active:
+                return _FG_ACTIVE_PC if col == 1 else _FG_ACTIVE
+            if col == 0:
+                return _FG_LINE
+            if col in (1, 3):
+                return _FG_MUTED
+            return _FG_TEXT
         elif role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+            line_s, pc_s, active_pc_s, instr_s, word_s = self._row_cache[row_idx]
+            col = index.column()
+            if col == 0:
+                return line_s
+            if col == 1:
+                return active_pc_s if row.pc == self.active else pc_s
+            if col == 2:
+                return instr_s
+            return word_s
+        return None
+
+    def _rebuild_cache(self, listing: AssemblyListing) -> list[tuple[str, str, str, str, str]]:
+        cache: list[tuple[str, str, str, str, str]] = []
+        for row in listing.rows:
             text = " ".join(f"{label}:" for label in row.labels)
             instruction = f"{text} {row.assembly}".strip()
-            pc = f"{'▶ ' if row.pc == self.active else ''}0x{row.pc:04X}"
-            values = (str(row.line), pc, instruction, f"0x{row.word:08X}" if row.word is not None else "—")
-            return values[index.column()]
-        return None
+            pc_s = f"0x{row.pc:04X}"
+            cache.append((
+                str(row.line),
+                pc_s,
+                f"▶ {pc_s}",
+                instruction,
+                f"0x{row.word:08X}" if row.word is not None else "—",
+            ))
+        return cache
 
     def render_state(self, listing: AssemblyListing, active: int, executed: int | None, invalid: int | None) -> None:
         if listing is not self.listing:
             self.beginResetModel()
             self.listing, self.active, self.executed, self.invalid = listing, active, executed, invalid
+            self._row_cache = self._rebuild_cache(listing)
             self.endResetModel()
         elif (active, executed, invalid) != (self.active, self.executed, self.invalid):
             previous = (self.active, self.executed, self.invalid)
