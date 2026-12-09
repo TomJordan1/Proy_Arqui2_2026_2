@@ -2,9 +2,10 @@
 from collections.abc import Callable
 from html import escape
 
-from PySide6.QtCore import QEasingCurve, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
+    QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -17,6 +18,7 @@ from app.backend.contracts import (
 from app.frontend.editor.listing import AssemblyView
 from app.frontend.editor.tutor_history import TutorHistory
 from app.frontend.styles.theme import FAMILY_COLORS, refresh_style
+from app.paths import resource_path
 
 _DEFAULT_PROPOSAL = ("Sustituye el borrador por un programa que cargue 7 en x2 y 5 en x3 "
                      "y sume ambos en x5. Usa una vista previa y espera mi aprobación.")
@@ -179,7 +181,7 @@ class TutorPanel(QFrame):
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(5)
         self.explain = _button("Explicar paso", "explainStep", "Explicar el paso y la fase que se están inspeccionando")
-        self.explain.clicked.connect(lambda: self._ask("Explica el paso actual. Contrasta el PC y el efecto observado.", DETAIL))
+        self.explain.clicked.connect(lambda: self._ask("Explica el paso actual. Contrasta el PC y el efecto observado."))
         self.propose = _button("Proponer", "proposeProgram", "Validar una propuesta desde el texto escrito")
         self.propose.clicked.connect(lambda: self._ask(self._take_input() or _DEFAULT_PROPOSAL, PROPOSE))
         self.new_exercise = _button("Ejercicio", "newExercise", "Generar un ejercicio desde el objetivo escrito")
@@ -192,7 +194,7 @@ class TutorPanel(QFrame):
         form = QHBoxLayout()
         form.setSpacing(5)
         self.prompt = QLineEdit(objectName="tutorPrompt")
-        self.prompt.setAccessibleName("Consulta al Tutor IA")
+        self.prompt.setAccessibleName("Consulta a Tutor TIKU")
         self.prompt.setPlaceholderText("Pregunta sobre RV32I o describe un programa…")
         self.prompt.setMaxLength(800)
         self.prompt.returnPressed.connect(self._send)
@@ -225,8 +227,8 @@ class TutorPanel(QFrame):
         row = QHBoxLayout()
         row.setSpacing(5)
         self.key_input = QLineEdit(objectName="deepseekKey")
-        self.key_input.setAccessibleName("Clave API de DeepSeek")
-        self.key_input.setPlaceholderText("Pega tu clave de DeepSeek")
+        self.key_input.setAccessibleName("Clave de acceso del Tutor TIKU")
+        self.key_input.setPlaceholderText("Pega tu clave de acceso")
         self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_input.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.key_input.setMaxLength(200)
@@ -486,7 +488,7 @@ class TutorPanel(QFrame):
 
     def _update_activity_text(self) -> None:
         dots = "." * (self._pulse_step + 1)
-        base = self._tool_text or "Consultando DeepSeek"
+        base = self._tool_text or "Consultando Tutor TIKU"
         self.activity_label.setText(f"{base.rstrip('.')} {dots}")
 
     def _render_exercise(self) -> None:
@@ -576,7 +578,7 @@ class TutorPanel(QFrame):
             self.close_settings()
             self.wants_expand.emit()
             action = "Añadir" if preview.mode == "append" else "Sustituir el borrador"
-            self.proposal_title.setText(f"{action} · {len(preview.tiles)} fichas validadas")
+            self.proposal_title.setText(f"{action}: {len(preview.tiles)} fichas validadas")
             self.preview_rows.set_preview(preview)
         self._update_preview_access()
 
@@ -622,7 +624,7 @@ class BottomDockWidget(QFrame):
         row.setContentsMargins(6, 4, 6, 4)
         row.setSpacing(5)
         self.asm_tab = _button("Ensamblador RV32I", "assemblyTab")
-        self.tutor_tab = _button("Tutor IA", "tutorTab")
+        self.tutor_tab = _button("Tutor TIKU", "tutorTab")
         group = QButtonGroup(self)
         for button in (self.asm_tab, self.tutor_tab):
             button.setCheckable(True)
@@ -635,10 +637,16 @@ class BottomDockWidget(QFrame):
         self.badge.setTextFormat(Qt.TextFormat.PlainText)
         row.addWidget(self.badge)
         row.addStretch()
-        self.key_button = _button("Clave", "configureDeepSeek", "Configurar la clave de API de DeepSeek")
+        self.key_button = _button("Clave", "configureDeepSeek", "Configurar la clave de acceso del Tutor TIKU")
+        self.key_button.setIcon(QIcon(str(resource_path("public/icons/lock.svg"))))
+        self.key_button.setIconSize(QSize(13, 13))
         self.key_button.clicked.connect(self._configure)
         row.addWidget(self.key_button)
+        self._expand_icon = QIcon(str(resource_path("public/icons/expand.svg")))
+        self._restore_icon = QIcon(str(resource_path("public/icons/restore.svg")))
         self.size_button = _button("Ampliar", "expandTutor", "Ampliar o contraer el panel inferior")
+        self.size_button.setIcon(self._expand_icon)
+        self.size_button.setIconSize(QSize(12, 12))
         self.size_button.clicked.connect(self._toggle_size)
         row.addWidget(self.size_button)
         layout.addWidget(header)
@@ -647,7 +655,7 @@ class BottomDockWidget(QFrame):
         self.listing.setMinimumHeight(_ASM_NORMAL_H)
         self.listing.setMaximumHeight(16777215)
         self.panel = TutorPanel(tutor, catalogue=catalogue, sound=self._sound)
-        self.panel.wants_expand.connect(lambda: self.show_tutor(expand=True))
+        self.panel.wants_expand.connect(lambda: self.show_tutor(expand=True, animate=False))
         self.stack.addWidget(listing)
         self.stack.addWidget(self.panel)
         layout.addWidget(self.stack)
@@ -660,10 +668,10 @@ class BottomDockWidget(QFrame):
     def _apply_stack_height(self, value: int) -> None:
         self.stack.setFixedHeight(int(value))
 
-    def _animate_height(self, target: int) -> None:
+    def _animate_height(self, target: int, *, animate: bool = True) -> None:
         current = self.stack.height()
         self._height_anim.stop()
-        if not self.isVisible() or QApplication.platformName() == "offscreen" or current <= 0 or current == target:
+        if not animate or not self.isVisible() or current <= 0 or current == target:
             self.stack.setFixedHeight(target)
             return
         self._height_anim.setStartValue(current)
@@ -680,9 +688,11 @@ class BottomDockWidget(QFrame):
         self.asm_tab.setChecked(True)
         self.key_button.hide()
         self.size_button.setText("Contraer" if self._asm_expanded else "Ampliar")
+        self.size_button.setIcon(self._restore_icon if self._asm_expanded else self._expand_icon)
         self._animate_height(_ASM_EXPANDED_H if self._asm_expanded else _ASM_NORMAL_H)
 
-    def show_tutor(self, checked: bool = False, *, expand: bool | None = None, play_sound: bool = False) -> None:
+    def show_tutor(self, checked: bool = False, *, expand: bool | None = None,
+                   play_sound: bool = False, animate: bool = True) -> None:
         previous = self.stack.currentWidget()
         if play_sound and previous is not self.panel:
             self._sound("uiClick")
@@ -692,7 +702,9 @@ class BottomDockWidget(QFrame):
         self.tutor_tab.setChecked(True)
         self.key_button.show()
         self.size_button.setText("Contraer" if self._tutor_expanded else "Ampliar")
-        self._animate_height(_TUTOR_EXPANDED_H if self._tutor_expanded else _TUTOR_NORMAL_H)
+        self.size_button.setIcon(self._restore_icon if self._tutor_expanded else self._expand_icon)
+        self._animate_height(_TUTOR_EXPANDED_H if self._tutor_expanded else _TUTOR_NORMAL_H,
+                             animate=animate and previous is self.panel)
         self.panel.set_expanded(self._tutor_expanded)
         if previous is not self.panel:
             self.tutor_opened.emit()
@@ -705,11 +717,11 @@ class BottomDockWidget(QFrame):
             self.show_assembly(expand=not self._asm_expanded)
 
     def _configure(self) -> None:
-        self.show_tutor(expand=True)
+        self.show_tutor(expand=True, animate=False)
         self.panel.toggle_settings()
 
     def _update_tutor_tab_label(self, preview: ProposalPreview | None) -> None:
-        self.tutor_tab.setText("Tutor IA · Propuesta" if preview is not None else "Tutor IA")
+        self.tutor_tab.setText("Tutor TIKU (Propuesta)" if preview is not None else "Tutor TIKU")
 
     def set_diagnostic(self, diagnostic: Diagnostic | None) -> None:
         self.asm_tab.setText("Ensamblador RV32I !" if diagnostic and diagnostic.code != "E_EMPTY" else "Ensamblador RV32I")
@@ -721,6 +733,6 @@ class BottomDockWidget(QFrame):
         label = state.value if active else "Desactivado"
         self.badge.setText(label)
         self.badge.setToolTip(self.tutor.notice)
-        self.badge.setAccessibleName(f"Tutor IA. {label}")
+        self.badge.setAccessibleName(f"Tutor TIKU. {label}")
         self.badge.setProperty("state", state.name if active else "DISABLED")
         refresh_style(self.badge)

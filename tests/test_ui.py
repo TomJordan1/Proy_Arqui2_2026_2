@@ -308,3 +308,25 @@ def test_actual_qtimer_run_limit_and_pause(window, tmp_path):
     assert window.session.snapshot.registers[1] == 5000
     assert total <= 20
     print(f"QTimer: 10000 instrucciones en {total:.3f} s. Pausa: {pause_ms:.2f} ms.")
+
+
+def test_fullscreen_icon_and_replay_from_ready(window):
+    assert not window.fullscreen.icon().isNull()
+    assert window.fullscreen.text() == ""
+    assert window.session.current_trace is None
+    assert window.replay.isEnabled()
+
+    click(window.fullscreen)
+    assert window.isFullScreen()
+    assert not window.fullscreen.icon().isNull()
+    assert window.fullscreen.text() == ""
+
+    window.speed.setCurrentText("Rápido")
+    click(window.replay)
+    assert window.session.current_trace is not None
+    assert window.session.phase_index == 0
+    wait_until(lambda: not window.replay_timer.isActive() and window.session.phase_index == 3)
+
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    if window.isFullScreen():
+        wait_until(lambda: not window.isFullScreen())

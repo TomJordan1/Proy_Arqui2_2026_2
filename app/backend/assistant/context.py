@@ -57,7 +57,7 @@ class KnowledgeBase:
 
 class ContextManager:
     @staticmethod
-    def compact(view: SimulationView, question: str = "") -> dict:
+    def compact(view: SimulationView, question: str = "", *, include_program: bool = True) -> dict:
         focus_pc = view.trace.pc_before if view.trace else view.visual_pc
         start = max(0, min(focus_pc // 4 - 1, len(view.listing.rows) - 3))
         operands = view.trace.instruction.assembly if view.trace else (
@@ -78,7 +78,7 @@ class ContextManager:
             memory[f"0x{address:04X}"] = int.from_bytes(view.snapshot.memory[i:i + 4], "little")
             if len(memory) == 4:
                 break
-        return {
+        context = {
             "estado": view.state.value,
             "version": view.snapshot.program_version,
             "paso": view.snapshot.step,
@@ -88,12 +88,14 @@ class ContextManager:
             "pc_confirmado_en_esta_traza": f"0x{view.snapshot.pc:04X}",
             "registros_relevantes": {f"x{i}": view.snapshot.registers[i] for i in indices},
             "memoria_relevante": memory,
-            "programa": {"total_fichas": len(view.draft.tiles), "desde_ficha": start,
-                         "filas": [ContextManager.row(row) for row in view.listing.rows[start:start + 3]]},
             "traza": ContextManager.trace(view.trace, view.phase_index) if view.trace else None,
             "diagnostico": asdict(view.diagnostic) if view.diagnostic else (
                 asdict(view.listing.diagnostics[0]) if view.listing.diagnostics else None),
         }
+        if include_program:
+            context["programa"] = {"total_fichas": len(view.draft.tiles), "desde_ficha": start,
+                                   "filas": [ContextManager.row(row) for row in view.listing.rows[start:start + 3]]}
+        return context
 
     @staticmethod
     def row(row: ListingRow) -> dict:

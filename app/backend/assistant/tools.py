@@ -67,7 +67,7 @@ class ToolHandlers:
         scope, params = query["scope"], query.get("params", {})
         if scope == "estado":
             object_fields(params, set())
-            return ToolResult(ContextManager.compact(view))
+            return ToolResult(ContextManager.compact(view, include_program=False))
         if scope == "registros":
             params = object_fields(params, set(), {"registers"})
             indices = params.get("registers", sorted(view.snapshot.used_registers))

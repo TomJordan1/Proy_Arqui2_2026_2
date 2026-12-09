@@ -1,84 +1,135 @@
-# TIKU
+<h1 align="center">TIKU</h1>
 
-**Tiny Instructions, Knowledge Unlocked** es un simulador educativo de escritorio para Arquitectura del Computador II. Permite construir programas con 18 instrucciones RV32I, leer su palabra de máquina y recorrer el efecto de cada fase sobre el PC, los registros y la memoria. El Tutor IA de TIKU 1.1 se integra con DeepSeek mediante una clave del usuario.
+<p align="center">
+  <strong>Tiny Instructions, Knowledge Unlocked</strong><br>
+  Simulador educativo de escritorio RV32I con experiencia táctil inspirada en Super Mario Maker
+</p>
 
-## Instalar desde el ZIP de GitHub
+<p align="center">
+  <img src="public/evidencias/07_deepseek_consulta.png" width="760" alt="Vista previa de TIKU, simulador educativo RV32I">
+</p>
 
-1. Para obtener TIKU 1.1, abre `main` y elige **Code → Download ZIP**. En Windows, selecciona **Extraer todo** y entra en la carpeta que contiene `scripts` y `requirements.txt`. [Repositorio en main](https://github.com/TomJordan1/Proy_Arqui2_2026_2/tree/main) · [Descarga directa del ZIP](https://github.com/TomJordan1/Proy_Arqui2_2026_2/archive/refs/heads/main.zip)
-2. Usa Windows 10 (1809 o posterior) o Windows 11 de 64 bits. Instala CPython **3.12.10 x64** con **Windows installer (64-bit)**. Conserva `pip` y el lanzador `py`. Puedes usar una instalación existente de CPython 3.12 x64. [Descarga oficial de Python](https://www.python.org/downloads/release/python-31210/#files)
-3. Desde el Explorador, escribe `powershell` en la barra de direcciones de la carpeta extraída y pulsa **Entrar**. Ejecuta los comandos uno a uno. `Test-Path` debe devolver `True`. El script crea `.venv` e instala las dependencias desde PyPI.
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/Qt_6-PySide6-41CD52?style=for-the-badge&logo=qt&logoColor=white" alt="PySide6 Qt 6">
+  <img src="https://img.shields.io/badge/ISA-RISC--V_RV32I-1D4ED8?style=for-the-badge" alt="RISC-V RV32I">
+  <img src="https://img.shields.io/badge/Tutor_IA-DeepSeek_BYOK-0F172A?style=for-the-badge" alt="DeepSeek BYOK">
+  <img src="https://img.shields.io/badge/Windows-64--bit-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 64-bit">
+</p>
 
-~~~powershell
-Test-Path .\scripts\tiku.ps1
-py -3.12 --version
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion compilar
-Get-Item .\dist\TIKU.exe
-~~~
+Permite construir programas con **18 instrucciones RV32I**, inspeccionar su palabra de máquina de 32 bits y recorrer visualmente el efecto de cada fase de ejecución sobre el **PC**, el banco de registros y la memoria de datos. Su experiencia de usuario está diseñada y optimizada para asemejarse a **Super Mario Maker**, con fichas vivas, microinteracciones táctiles, animaciones físicas y audio procedural. **TIKU 1.1** integra además un **Tutor IA** opcional conectado a DeepSeek mediante clave propia del usuario (BYOK).
 
-`requirements.txt` fija PySide6 Essentials y Addons **6.12.1**, PyInstaller **6.22.3** y pytest **9.2.0**. PyInstaller empaqueta el intérprete, los recursos y los complementos de Qt de Windows, audio y red. El archivo `dist/TIKU.exe` se obtiene al compilar. La guía incluye la verificación de la arquitectura, una alternativa si falta el lanzador y soluciones de instalación. [Guía de instalación y uso en PDF](docs/Guia_de_Uso_TIKU.pdf)
+## 👥 Equipo
 
-## Usar el simulador
-
-Abre `dist/TIKU.exe` con doble clic. La simulación, los ejemplos, la guía, los inspectores, el audio y la referencia de instrucciones funcionan sin Internet. Para verificar el primer arranque, pulsa **Ejecutar** y confirma `Finalizado`, `x3 = 12` y `PC = 0x000C`.
-
-1. Pulsa **Paso** para avanzar una fase, o **Ejecutar** para avanzar automáticamente. **Pausar** detiene el avance. En el ejemplo inicial, la tercera instrucción escribe `x3 = 12` y deja `PC = 0x000C` en Escritura.
-2. Elige un ejemplo o arma un programa con las fichas de la biblioteca. **Importar .s** convierte un archivo UTF-8 de hasta 64 KiB en fichas. Los registros, inmediatos y etiquetas se editan en la pista.
-3. Haz clic en los bloques o LED para consultar su función y estado. Usa **Hex**, **Dec** o **Bin** para interpretar los valores. El historial conserva los últimos 256 pasos.
-4. Devuelve una ficha a la biblioteca o usa **Limpiar**. Mantén **Limpiar todo** unos 850 ms para vaciar la pista. **Deshacer** o **Ctrl+Z** recupera el borrador. Guarda tus programas en **Mis programas**.
-
-Usa **Tab** para recorrer controles, **Espacio** para activarlos y **Esc** para salir del borrador, cerrar un inspector o restaurar la vista. Con el plano enfocado, las **flechas** seleccionan un bloque o LED, **Enter** abre su inspector y **Ctrl+flechas** desplazan el plano ampliado. Las flechas sobre el asa de una ficha la reordenan.
-
-## Configurar DeepSeek
-
-1. Inicia sesión en el [portal de claves de DeepSeek](https://platform.deepseek.com/api_keys), crea una clave y cópiala. En el portal, **Usage** muestra el consumo y **Top up** permite recargar la cuenta.
-2. En TIKU abre **Tutor IA → Clave** y pega el valor en el campo enmascarado. Selecciona **Recordar en este equipo** si quieres conservarlo cifrado por Windows para tu usuario. Deja la casilla desmarcada para usarlo solo durante esta sesión.
-3. Pulsa **Guardar clave → Comprobar saldo**. El mensaje de saldo disponible confirma la conexión con tu cuenta. Cuando quieras cambiarla, escribe otra clave y guárdala. **Retirar** elimina la copia local. Para invalidarla, revócala en el portal.
-4. Cierra el panel **Clave**, ejecuta la suma y pulsa **Explicar paso**. El tutor consulta la fase que estás inspeccionando. Para pedir fichas describe un objetivo y pulsa **Proponer**. Revisa la vista previa y elige **Aceptar e insertar** o **Descartar**.
-5. **Ejercicio** crea una tarea. **Pista** ofrece hasta tres indicaciones graduales. Ejecuta tu solución y pulsa **Comprobar** para contrastar los objetivos con el estado real del simulador.
-
-Para una consulta conectada, TIKU envía a DeepSeek el mensaje y el contexto acotado del simulador que necesita para responder. Usa HTTPS y conserva hasta seis intercambios en las solicitudes. El envío es cancelable. El ensamblador local verifica las fichas, y la aplicación exige aprobación para sustituir el borrador. Si el servicio falla, consulta la guía por fases o escribe el nombre de una instrucción en el Tutor IA para ver la **Referencia local**. Los resultados con mocks y la comprobación real del tutor figuran en [Validación](docs/validacion.md).
-
-## Ejecutar desde el código y probar
-
-Con las dependencias instaladas, ejecuta estos comandos desde la carpeta que contiene `scripts`.
-
-~~~powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion ejecutar
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion probar
-.\.venv\Scripts\python.exe -m pip check
-~~~
-
-El script usa `.venv`, admite `-Entorno` para un entorno existente y `-Python` para seleccionar el intérprete que lo crea. Para repetir las pruebas con el complemento nativo de Qt, define `$env:QT_QPA_PLATFORM = 'windows'` en PowerShell antes de usar **probar**.
-
-## Arquitectura y entregables
-
-| Ruta | Contenido |
-| --- | --- |
-| [app/backend](app/backend) | Núcleo Python, contratos, sesión, persistencia y asistente |
-| [app/frontend](app/frontend) | Constructor Qt, camino de datos, guía, inspectores y panel del tutor |
-| [tests](tests) | Pruebas unitarias, de integración e interacción |
-| [Informe Word](docs/informe_final_tiku.docx) y [PDF](docs/informe_final_tiku.pdf) | Informe académico |
-| [Guía Word](docs/Guia_de_Uso_TIKU.docx) y [PDF](docs/Guia_de_Uso_TIKU.pdf) | Guía práctica independiente |
-| [Validación](docs/validacion.md) | Pruebas, trazabilidad, comandos y alcance de la verificación |
-| [Evidencias](public/evidencias) y [diagramas SVG](public/diagramas) | Capturas de TIKU y archivos editables |
-
-La copia académica local con la carátula completa está en `docs/entrega_local`. La copia pública conserva los nombres del equipo y del docente y omite los códigos de matrícula.
-
-La documentación de referencia incluye la [SRS 0.8](docs/srs_simulador_rv32i_v0_8.md), el [contrato v1.6](docs/contrato_de_arquitectura_y_api_interna_v1_6.md), la [guía de diseño](docs/design_md_v2_1.md), la [identidad visual](docs/identidad_visual_ux_e_interfaz_v1_5.md) y el [prototipo v7](docs/tiku_prototipo_v7_simulador_rv32ir.html). En la segunda fase se aprobaron los requisitos del tutor definidos en esos documentos. El [diagrama del tutor](public/diagramas/tutor_deepseek.svg) describe la relación con la sesión, el motor y DeepSeek.
-
-## Colaboración
-
-Sincroniza `main` y crea una rama de trabajo desde ella. Ejecuta las pruebas y abre un pull request antes de integrar los cambios. Mantén `main` estable y usa commits descriptivos según las [convenciones del equipo](CONVENTIONS.md).
-
-## Equipo
-
-Universidad Nacional de Ingeniería · FIIS · Escuela Profesional de Ingeniería de Software
-
-Arquitectura del Computador II · Grupo 1 · Docente Jorge Zenon Leiva Povis
+Curso: Arquitectura del Computador II (Grupo 1)<br>
+Docente: **Jorge Zenon Leiva Povis**
 
 - Tom Jordan Pérez López
 - Ricardo Gaspar Reyes Campos
 - Jonathan Gadiel Leon Cruz
 - José Antonio Arredondo Tomairo
 - Zhaid Genaro Candia Usca
+
+## Alcance y funcionamiento sin conexión
+
+La entrega de escritorio para Windows de 64 bits (`dist/TIKU.exe`) empaqueta Python, Qt y todos los recursos necesarios. La simulación, el ensamblador local, los ejemplos integrados, la guía por fases, los inspectores de bloques y LED, el audio táctil y la referencia local de instrucciones funcionan **100 % sin Internet**.
+
+La conexión de red se utiliza únicamente cuando el usuario configura su propia clave de DeepSeek para el **Tutor IA** o durante la instalación inicial de dependencias desde PyPI al ejecutar desde código fuente.
+
+## ✨ Características
+
+- **Experiencia táctil inspirada en Super Mario Maker:** Editor sobre cuadrícula con fichas arrastrables vivas, elevación elástica al pasar el ratón, encaje con rebote y partículas, borrador interactivo, limpieza total con cohete de reinicio y efectos de sonido procedurales en cada gesto.
+- **Constructor visual de 18 instrucciones RV32I:** Arma programas arrastrando fichas desde la biblioteca, edita registros, inmediatos y etiquetas directamente en la pista, guarda en **Mis programas** o importa archivos `.s` en UTF-8 de hasta `64 KiB`.
+- **Camino de datos interactivo por fases:** Avanza fase por fase con **Paso** o de forma continua con **Ejecutar** y **Pausar**, observando el flujo de paquetes sobre el PC, los registros y la memoria (en el ejemplo inicial, la tercera instrucción escribe `x3 = 12` y deja `PC = 0x000C` en Escritura).
+- **Inspectores en vivo y múltiples bases:** Haz clic en cualquier bloque del procesador o LED de control para consultar su función y estado actual; interpreta valores en **Hex**, **Dec** o **Bin** y recorre un historial de los últimos **256 pasos**.
+- **Limpieza segura y reversible:** Devuelve fichas a la biblioteca, usa el **Borrador**, o mantén pulsado **Limpiar todo** (`~850 ms`) para vaciar la pista con caída física de tarjetas. Recupera cambios al instante con **Deshacer** o `Ctrl+Z`.
+- **Tutor IA conectado a DeepSeek (BYOK):** Explica la fase en inspección (**Explicar paso**), propone fichas validadas por el ensamblador local (**Proponer** con vista previa obligatoria antes de insertar) y genera ejercicios verificables (**Ejercicio**, hasta 3 **Pistas** graduales y **Comprobar** contra el estado real del simulador).
+- **Referencia local de respaldo:** Si DeepSeek no está configurado o falla la conexión, puedes consultar la guía por fases o escribir el nombre de una instrucción en el Tutor IA para abrir la **Referencia local**.
+- **Navegación completa por teclado:** Recorre controles, selecciona bloques o LED, desplaza el plano ampliado y reordena fichas sin depender del ratón.
+
+## 🛠️ Stack Tecnológico
+
+- **Núcleo y simulación:** Python 3.12 (64 bits), motor RV32I, ensamblador local y gestión de sesiones.
+- **Interfaz de escritorio:** Qt 6 (`PySide6`), camino de datos interactivo, motor de animaciones y partículas, audio procedural, guía por fases e inspectores.
+- **Asistente IA:** API de DeepSeek sobre HTTPS (BYOK) con cifrado local de credenciales en Windows (DPAPI).
+- **Empaquetado y pruebas:** PyInstaller (`dist/TIKU.exe`), suite de pruebas automatizadas y script de automatización en PowerShell (`scripts/tiku.ps1`).
+
+## 📂 Estructura del repositorio
+
+```text
+TIKU/
+│
+├── app/
+│   ├── backend/                 # Núcleo RV32I, contratos, sesión, persistencia y asistente DeepSeek.
+│   └── frontend/                # Constructor Qt, camino de datos, animaciones, audio, guía, inspectores y panel del tutor.
+├── tests/                       # Pruebas unitarias, de integración e interacción.
+├── scripts/
+│   └── tiku.ps1                 # Instalador, ejecutor, pruebas y compilación a dist/TIKU.exe.
+├── docs/
+│   ├── Guia_de_Uso_TIKU.pdf     # Guía práctica independiente (también en .docx).
+│   ├── informe_final_tiku.pdf   # Informe académico (también en .docx).
+│   ├── validacion.md            # Pruebas, trazabilidad, comandos y alcance de la verificación.
+│   └── entrega_local/           # Copia académica local con carátula completa.
+├── public/
+│   ├── evidencias/              # Capturas de TIKU.
+│   └── diagramas/               # Diagramas SVG editables (incluye tutor_deepseek.svg).
+├── CONVENTIONS.md               # Convenciones de trabajo y commits del equipo.
+└── dist/
+    └── TIKU.exe                 # Ejecutable compilado para Windows 64-bit.
+```
+
+## 🚀 Ejecución, pruebas y compilación
+
+### Opción 1: Ejecutable en Windows (sin instalar nada)
+1. Abre `dist/TIKU.exe` desde la entrega local en Windows de 64 bits.
+2. Consulta la [Guía de uso en PDF](docs/Guia_de_Uso_TIKU.pdf) para instalación y solución de problemas.
+
+### Opción 2: Desde el código fuente
+Instala **Python 3.12 de 64 bits** con el lanzador `py`, abre PowerShell en la raíz del repositorio y ejecuta el comando que necesites (la instalación inicial requiere conexión a PyPI):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion ejecutar
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion probar
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion compilar
+```
+
+- El script gestiona `.venv`, admite `-Entorno` para usar un entorno existente y `-Python` para elegir el intérprete.
+- `-Accion compilar` genera `dist/TIKU.exe` mediante PyInstaller.
+- Para repetir las pruebas con el complemento nativo de Qt en Windows, define antes:
+  ```powershell
+  $env:QT_QPA_PLATFORM = 'windows'
+  ```
+
+## 🤖 Configurar el Tutor IA (DeepSeek BYOK)
+
+1. Inicia sesión en el [portal de claves de DeepSeek](https://platform.deepseek.com/api_keys), crea una clave y cópiala (**Usage** muestra el consumo y **Top up** permite recargar saldo).
+2. En TIKU abre **Tutor IA → Clave** y pega la clave en el campo enmascarado.
+   - Marca **Recordar en este equipo** para guardarla cifrada por Windows para tu usuario.
+   - Déjala desmarcada para usarla solo en la sesión actual.
+3. Pulsa **Guardar clave → Comprobar saldo** para confirmar la conexión. Para cambiarla, guarda una nueva clave; **Retirar** borra la copia local (para invalidarla, revócala en el portal).
+4. Cierra el panel **Clave** y usa:
+   - **Explicar paso:** consulta la fase que estás inspeccionando.
+   - **Proponer:** describe un objetivo, revisa la vista previa validada y elige **Aceptar e insertar** o **Descartar**.
+   - **Ejercicio, Pista y Comprobar:** genera una tarea, pide hasta 3 pistas graduales y verifica tu resultado contra el simulador.
+
+### Privacidad y control del asistente
+- TIKU envía por **HTTPS** solo tu consulta y el contexto acotado del simulador necesario para responder, conservando hasta **6 intercambios** recientes.
+- Todo envío es cancelable, el ensamblador local valida cualquier ficha propuesta y la aplicación exige aprobación explícita antes de modificar el borrador.
+- El detalle de pruebas con *mocks* y comprobación real figura en [Validación](docs/validacion.md).
+
+## ⌨️ Atajos y accesibilidad
+
+| Atajo | Acción |
+| --- | --- |
+| `Tab` / `Espacio` | Recorrer controles y activarlos |
+| `Ctrl+Z` | Deshacer cambios en el borrador |
+| `Esc` | Salir del borrador, cerrar un inspector o restaurar la vista |
+| `Flechas` (en el plano) | Seleccionar un bloque del procesador o LED |
+| `Enter` (en el plano) | Abrir el inspector del bloque o LED seleccionado |
+| `Ctrl + Flechas` | Desplazar el plano del procesador ampliado |
+| `Flechas` (en el asa de una ficha) | Reordenar la ficha en la pista |
+
+## 🤝 Colaboración
+
+Todo el proyecto, incluido el Tutor IA con DeepSeek, se encuentra integrado en `main`. Para futuros cambios, sincroniza `main`, crea una rama de trabajo descriptiva, ejecuta la suite de pruebas y abre un *pull request* antes de integrar. Mantén `main` estable y usa commits descriptivos según las [convenciones del equipo](CONVENTIONS.md).

@@ -156,10 +156,12 @@ def test_streaming_markdown_preserves_history_and_only_copies_code(desk, monkeyp
     assert not external_link(QUrl("https://user:secret@example.test/manual"))
     assert external_link(QUrl("https://example.test/manual"))
     assert opened == ["https://example.test/manual"]
+
+
 def test_tutor_html_rendering_activity_and_exercise_card(desk):
     window, client = desk
     dock, tutor = window.builder_dock, window.tutor
-    assert "Tutor RV32I listo" in dock.panel.history.placeholderText()
+    assert "Tutor TIKU listo" in dock.panel.history.placeholderText()
 
     # size_button on asm_tab expands assembly listing without switching to Tutor
     click(dock.size_button)
@@ -203,3 +205,27 @@ def test_tutor_html_rendering_activity_and_exercise_card(desk):
     wait_until(lambda: window.session.state == SessionState.FINISHED, seconds=3.0)
     click(dock.panel.check)
     assert dock.panel._goal_chips[0].property("goalState") == "ok"
+
+
+def test_explain_step_uses_auto_tool_choice_and_continuation_omits_repeated_header(desk):
+    window, client = desk
+    dock, tutor = window.builder_dock, window.tutor
+    click(dock.tutor_tab)
+    assert tutor.configure(TEST_KEY, False)
+
+    click(dock.panel.explain)
+    assert client.calls[-1].payload["tool_choice"] == "auto"
+
+    long_reply = (
+        "Primer bloque explicando que en IF se lee la instrucción de IMEM usando el PC actual "
+        "y se prepara el decodificador para identificar los registros fuente.\n\n"
+        "Segundo bloque explicando que en EX la ALU calcula el resultado y en WB se escribe el "
+        "valor final en el registro destino, actualizando el PC visible al destino.\n\n"
+        "Tercer bloque con la conclusión final sobre el estado de los registros activos en el paso."
+    )
+    client.respond(answer(long_reply))
+    plain = dock.panel.history.toPlainText()
+    assert plain.count("DeepSeek") == 1
+    assert "Primer bloque" in plain and "Tercer bloque" in plain
+    click(dock.panel.new_chat)
+    assert not dock.panel.history.toPlainText()

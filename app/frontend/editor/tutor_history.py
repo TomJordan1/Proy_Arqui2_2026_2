@@ -81,7 +81,7 @@ class TutorHistory(QTextBrowser):
         self.setOpenExternalLinks(False)
         self.anchorClicked.connect(external_link)
         self.setAccessibleName("Historial del Tutor IA")
-        self.setPlaceholderText("Tutor RV32I listo. Consulta una instrucción, explica el paso o propone un programa.")
+        self.setPlaceholderText("Tutor TIKU listo. Consulta una instrucción, explica el paso o propone un programa.")
         palette = self.palette()
         palette.setColor(QPalette.ColorRole.Base, QColor(COLORS["technical"]))
         palette.setColor(QPalette.ColorRole.Text, QColor(COLORS["technical-text"]))
