@@ -21,7 +21,7 @@ Usa **Tab** para recorrer controles, **Espacio** para activarlos y **Esc** para 
 4. Cierra el panel **Clave**, ejecuta la suma y pulsa **Explicar paso**. El tutor consulta la fase que estás inspeccionando. Para pedir fichas describe un objetivo y pulsa **Proponer**. Revisa la vista previa y elige **Aceptar e insertar** o **Descartar**.
 5. **Ejercicio** crea una tarea. **Pista** ofrece hasta tres indicaciones graduales. Ejecuta tu solución y pulsa **Comprobar** para contrastar los objetivos con el estado real del simulador.
 
-Para una consulta conectada, TIKU envía a DeepSeek el mensaje y el contexto acotado del simulador que necesita para responder. Usa HTTPS y conserva hasta seis intercambios en las solicitudes. El envío es cancelable. El ensamblador local verifica las fichas, y la aplicación exige aprobación para sustituir el borrador. Si el servicio falla, consulta la guía por fases o escribe el nombre de una instrucción en el Tutor IA para ver la **Referencia local**. Los resultados con mocks y el estado de la comprobación real figuran en [Validación](docs/validacion.md).
+Para una consulta conectada, TIKU envía a DeepSeek el mensaje y el contexto acotado del simulador que necesita para responder. Usa HTTPS y conserva hasta seis intercambios en las solicitudes. El envío es cancelable. El ensamblador local verifica las fichas, y la aplicación exige aprobación para sustituir el borrador. Si el servicio falla, consulta la guía por fases o escribe el nombre de una instrucción en el Tutor IA para ver la **Referencia local**. Los resultados con mocks y la comprobación real del tutor figuran en [Validación](docs/validacion.md).
 
 ## Ejecutar, probar y compilar desde el código
 

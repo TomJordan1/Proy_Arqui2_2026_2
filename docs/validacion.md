@@ -9,18 +9,18 @@ El desarrollo parte de `main` en `10c15cc`. La rama `feature/deepseek-tutor` inc
 | Regresión de la versión de partida | 71 pruebas aprobadas en 15,04 s. |
 | Suite de TIKU 1.1 con Qt nativo | 107 pruebas aprobadas en 22,00 s. |
 | Ejecución rápida con QTimer | 10 000 instrucciones en 11,327 s. La pausa se confirmó en 8,21 ms. |
-| Repetición de la suite desde el script de Windows | 107 incluidas y aprobadas en 17,77 s. QTimer completó 10 000 instrucciones en 10,017 s y confirmó la pausa en 2,11 ms. |
+| Suite final desde el script de Windows | 109 pruebas aprobadas en 21,03 s. QTimer completó 10 000 instrucciones en 11,352 s y confirmó la pausa en 2,31 ms. |
 | Fuente y paquete en Windows UI Automation | Salida Paso 3 / 3, estado Finalizado, `x3 = 12` y `PC = 0x000C`. La ejecución del paquete se hizo con PATH limitado a Windows. |
 | Seis ejemplos del paquete | Finalizado en 3, 11, 4, 10, 5 y 6 pasos respectivamente, mediante Windows UI Automation. |
 | Campo de clave en el paquete | Se abrió Tutor IA → Clave y Windows UI Automation identificó un campo de contraseña. |
-| Comunicación con DeepSeek | Pendiente de que el titular configure una clave y confirme saldo disponible. |
+| Comunicación con DeepSeek | Saldo disponible y respuestas auténticas de deepseek-flash desde el código y desde TIKU.exe. |
 
-El paquete de esta prueba pesa **57 670 256 bytes**. La máquina de desarrollo ya tiene Python. La copia del ejecutable se abrió con PATH limitado y sin variables de configuración de Python. La evaluación en otro Windows sin Python ni red y las pruebas con estudiantes siguen pendientes.
+El paquete de esta prueba pesa **57 669 951 bytes**. La máquina de desarrollo ya tiene Python. La copia del ejecutable se abrió con PATH limitado y sin variables de configuración de Python. La evaluación en otro Windows sin Python ni red y las pruebas con estudiantes siguen pendientes.
 
 SHA-256 de `dist/TIKU.exe`
 
 ~~~text
-85da56111a3b024acbbda330637e13fbd87667761683c01264760620b0037893
+718f25128e4b6569ba9ea35e66559a429cb4b0af22447847caecfab93e2ea517
 ~~~
 
 ## Tutor IA con transporte simulado
@@ -36,11 +36,19 @@ SHA-256 de `dist/TIKU.exe`
 
 Archivos de prueba `tests/test_deepseek_client.py`, `tests/test_tutor.py` y `tests/test_tutor_ui.py`. Las pruebas de solicitud inspeccionan un Qt QNetworkRequest con clave ficticia y simulan la respuesta del servidor. Las pruebas de escritorio usan controles Qt reales. El motor permanece disponible mientras una petición está activa.
 
-## Comprobación con cuenta de DeepSeek
+## Ensayo con la API oficial de DeepSeek
 
-La cuenta se verifica mediante **Tutor IA → Clave → Comprobar saldo**. Con saldo disponible, se recorre la suma y se compara **Explicar paso** con x3 = 12 y PC = 0x000C. La prueba de **Proponer** pide cargar 7 en x2 y 5 en x3, y dejar su suma en x5. Se revisan las fichas de vista previa, se autorizan y se ejecutan. Un ejercicio con objetivos de estado permite verificar las pistas y el botón **Comprobar**. La comprobación debe ejecutarse con una clave introducida por el titular.
+El 9 de diciembre de 2026, la ejecución integral desde el código fuente obtuvo nueve respuestas HTTPS exitosas, incluida la comprobación de saldo. El servicio indicó el modelo deepseek-flash. La prueba se repitió después de ajustar el formato de los objetivos de los ejercicios y de mover la guía flotante para dejar libres los controles de la vista previa.
 
-Las [capturas de la fase 2](../public/evidencias) registran el simulador, el campo de clave vacío y la referencia local. El [diagrama editable](../public/diagramas/tutor_deepseek.svg) muestra el intercambio con DeepSeek y la aprobación de propuestas.
+| Prueba | Resultado observado |
+| --- | --- |
+| Comprobar saldo | La API respondió e indicó saldo disponible. |
+| Explicar paso | Se invocó get_simulator_detail en Escritura del tercer paso. La explicación identificó x3 = 12 y el PC 0x000C. [Captura de la consulta](../public/evidencias/07_deepseek_consulta.png) |
+| Generación | Se invocó propose_tiles_preview. El ensamblador validó tres fichas y el borrador se conservó hasta la aceptación. La ejecución posterior confirmó x2 = 7, x3 = 5 y x5 = 12. [Captura antes de aceptar](../public/evidencias/08_deepseek_propuesta.png) |
+| Ejercicio y pistas | El servicio devolvió una meta entera válida y tres pistas distintas. Comprobar confirmó el objetivo en el estado del motor. [Captura de la pista y la comprobación](../public/evidencias/09_deepseek_ejercicio.png) |
+| TIKU.exe | Con PATH limitado a Windows, la compilación final admitió una clave en el campo enmascarado, confirmó saldo y respondió una consulta contextual auténtica. |
+
+La [captura del campo vacío](../public/evidencias/05_configurar_deepseek.png) documenta la configuración. La [referencia local](../public/evidencias/06_referencia_local.png) se obtuvo sin consulta al proveedor. El [diagrama editable](../public/diagramas/tutor_deepseek.svg) presenta la fachada y el flujo de la vista previa.
 
 ## Resultados de la línea base TIKU 1.0
 
