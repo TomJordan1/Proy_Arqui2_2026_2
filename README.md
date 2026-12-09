@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Tiny Instructions, Knowledge Unlocked</strong><br>
-  Simulador educativo de escritorio RV32I
+  Simulador educativo de escritorio RV32I con experiencia táctil inspirada en Super Mario Maker
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Windows-64--bit-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 64-bit">
 </p>
 
-Simulador educativo de escritorio desarrollado para **Arquitectura del Computador II** en la Universidad Nacional de Ingeniería (FIIS). Permite construir programas con **18 instrucciones RV32I**, inspeccionar su palabra de máquina de 32 bits y recorrer visualmente el efecto de cada fase de ejecución sobre el **PC**, el banco de registros y la memoria de datos. **TIKU 1.1** integra además un **Tutor IA** opcional conectado a DeepSeek mediante clave propia del usuario (BYOK).
+Simulador educativo de escritorio desarrollado para **Arquitectura del Computador II** en la Universidad Nacional de Ingeniería (FIIS). Permite construir programas con **18 instrucciones RV32I**, inspeccionar su palabra de máquina de 32 bits y recorrer visualmente el efecto de cada fase de ejecución sobre el **PC**, el banco de registros y la memoria de datos. Su experiencia de usuario está diseñada y optimizada para asemejarse a **Super Mario Maker**, con fichas vivas, microinteracciones táctiles, animaciones físicas y audio procedural. **TIKU 1.1** integra además un **Tutor IA** opcional conectado a DeepSeek mediante clave propia del usuario (BYOK).
 
 ## 👥 Equipo
 
@@ -38,10 +38,11 @@ La conexión de red se utiliza únicamente cuando el usuario configura su propia
 
 ## ✨ Características
 
+- **Experiencia táctil inspirada en Super Mario Maker:** Editor sobre cuadrícula con fichas arrastrables vivas, elevación elástica al pasar el ratón, encaje con rebote y partículas, borrador interactivo, limpieza total con cohete de reinicio y efectos de sonido procedurales en cada gesto.
 - **Constructor visual de 18 instrucciones RV32I:** Arma programas arrastrando fichas desde la biblioteca, edita registros, inmediatos y etiquetas directamente en la pista, guarda en **Mis programas** o importa archivos `.s` en UTF-8 de hasta `64 KiB`.
-- **Camino de datos interactivo por fases:** Avanza fase por fase con **Paso** o de forma continua con **Ejecutar** y **Pausar**, observando el flujo sobre el PC, los registros y la memoria (en el ejemplo inicial, la tercera instrucción escribe `x3 = 12` y deja `PC = 0x000C` en Escritura).
+- **Camino de datos interactivo por fases:** Avanza fase por fase con **Paso** o de forma continua con **Ejecutar** y **Pausar**, observando el flujo de paquetes sobre el PC, los registros y la memoria (en el ejemplo inicial, la tercera instrucción escribe `x3 = 12` y deja `PC = 0x000C` en Escritura).
 - **Inspectores en vivo y múltiples bases:** Haz clic en cualquier bloque del procesador o LED de control para consultar su función y estado actual; interpreta valores en **Hex**, **Dec** o **Bin** y recorre un historial de los últimos **256 pasos**.
-- **Limpieza segura y reversible:** Devuelve fichas a la biblioteca, usa el **Borrador**, o mantén pulsado **Limpiar todo** (`~850 ms`) para vaciar la pista. Recupera cambios al instante con **Deshacer** o `Ctrl+Z`.
+- **Limpieza segura y reversible:** Devuelve fichas a la biblioteca, usa el **Borrador**, o mantén pulsado **Limpiar todo** (`~850 ms`) para vaciar la pista con caída física de tarjetas. Recupera cambios al instante con **Deshacer** o `Ctrl+Z`.
 - **Tutor IA conectado a DeepSeek (BYOK):** Explica la fase en inspección (**Explicar paso**), propone fichas validadas por el ensamblador local (**Proponer** con vista previa obligatoria antes de insertar) y genera ejercicios verificables (**Ejercicio**, hasta 3 **Pistas** graduales y **Comprobar** contra el estado real del simulador).
 - **Referencia local de respaldo:** Si DeepSeek no está configurado o falla la conexión, puedes consultar la guía por fases o escribir el nombre de una instrucción en el Tutor IA para abrir la **Referencia local**.
 - **Navegación completa por teclado:** Recorre controles, selecciona bloques o LED, desplaza el plano ampliado y reordena fichas sin depender del ratón.
@@ -49,7 +50,7 @@ La conexión de red se utiliza únicamente cuando el usuario configura su propia
 ## 🛠️ Stack Tecnológico
 
 - **Núcleo y simulación:** Python 3.12 (64 bits), motor RV32I, ensamblador local y gestión de sesiones.
-- **Interfaz de escritorio:** Qt 6 (`PySide6`), camino de datos interactivo, guía por fases e inspectores.
+- **Interfaz de escritorio:** Qt 6 (`PySide6`), camino de datos interactivo, motor de animaciones y partículas, audio procedural, guía por fases e inspectores.
 - **Asistente IA:** API de DeepSeek sobre HTTPS (BYOK) con cifrado local de credenciales en Windows (DPAPI).
 - **Empaquetado y pruebas:** PyInstaller (`dist/TIKU.exe`), suite de pruebas automatizadas y script de automatización en PowerShell (`scripts/tiku.ps1`).
 
@@ -60,7 +61,7 @@ TIKU/
 │
 ├── app/
 │   ├── backend/                 # Núcleo RV32I, contratos, sesión, persistencia y asistente DeepSeek.
-│   └── frontend/                # Constructor Qt, camino de datos, guía, inspectores y panel del tutor.
+│   └── frontend/                # Constructor Qt, camino de datos, animaciones, audio, guía, inspectores y panel del tutor.
 ├── tests/                       # Pruebas unitarias, de integración e interacción.
 ├── scripts/
 │   └── tiku.ps1                 # Instalador, ejecutor, pruebas y compilación a dist/TIKU.exe.
