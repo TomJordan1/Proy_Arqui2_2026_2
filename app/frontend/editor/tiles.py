@@ -3,7 +3,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import replace
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, QStringListModel, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.backend.contracts import Family, InstructionSpec, Mnemonic, Operand, TileNode
-from app.frontend.styles.theme import FAMILY_COLORS, refresh_style
+from app.frontend.styles.theme import FAMILY_COLORS, refresh_style, style_combo_popup
 
 _REGISTERS = tuple(f"x{i}" for i in range(32))
 _ROLE_LABELS = {"rd": "Registro destino (rd)", "rs1": "Registro fuente (rs1)", "rs2": "Registro fuente (rs2)"}
@@ -28,9 +28,6 @@ color: white; border: 1px solid {bottom}; border-bottom: 3px solid {bevel}; bord
 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {top},stop:1 {top});
 border-color: {bevel};
 }}
-{selector}[marker="next"] {{ border: 3px solid #FCD34D; border-bottom: 3px solid #F59E0B; }}
-{selector}[marker="executed"] {{ border: 2px solid #6EE7B7; border-bottom: 3px solid #10B981; }}
-{selector}[marker="fault"] {{ border: 2px solid #FDA4AF; border-bottom: 3px solid #E11D48; }}
 {selector}:focus {{ border: 2px solid #0F172A; }}
 """
 
@@ -211,12 +208,48 @@ class TileGrip(QPushButton):
             super().keyPressEvent(event)
 
 
+class TileBody(QFrame):
+    _BORDERS = {"next": ("#FCD34D", 3), "executed": ("#6EE7B7", 2), "fault": ("#FDA4AF", 2)}
+
+    def __init__(self) -> None:
+        super().__init__(objectName="tileBody")
+        self.marker = ""
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self.marker in self._BORDERS:
+            color, width = self._BORDERS[self.marker]
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor(color), width))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 9, 9)
+
+
+class TileAddress(QLabel):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ink = QColor("#64748B")
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setPen(self.ink)
+        painter.drawText(self.contentsRect(), int(self.alignment()), self.text())
+
+
+class OperandSelector(QComboBox):
+    def showPopup(self) -> None:
+        if self.view().objectName() != "tikuComboPopup":
+            style_combo_popup(self)
+        super().showPopup()
+
+
 class TileRow(QFrame):
     edited = Signal(int, object)
     reorder = Signal(int, int)
     remove = Signal(int)
 
-    def __init__(self, index: int, spec: InstructionSpec, parser: Callable[[str], int]) -> None:
+    def __init__(self, index: int, spec: InstructionSpec, parser: Callable[[str], int],
+                 registers: QStringListModel) -> None:
         super().__init__()
         self.index = index
         self.spec = spec
@@ -233,13 +266,13 @@ class TileRow(QFrame):
         layout.setContentsMargins(2, 0, 2, 1)
         layout.setSpacing(6)
 
-        self.address = QLabel()
+        self.address = TileAddress()
         self.address.setFixedWidth(56)
         self.address.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.address.setStyleSheet("font: bold 10.5px 'Consolas'; color: #64748B;")
+        self.address.setStyleSheet("font: bold 10.5px 'Consolas';")
         layout.addWidget(self.address)
 
-        self.body = QFrame(objectName="tileBody")
+        self.body = TileBody()
         self.body.setProperty("tileDragIndex", index)
         self.body.setCursor(Qt.CursorShape.OpenHandCursor)
         self.body.setStyleSheet(tile_style(spec.family, "QFrame#tileBody") + """
@@ -283,14 +316,13 @@ QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
                 control.setAccessibleName("Inmediato")
                 control.textEdited.connect(self._immediate)
             else:
-                control = QComboBox()
-                control.setStyleSheet("QComboBox { padding-right: 12px; } QComboBox::drop-down { width: 14px; }")
+                control = OperandSelector(objectName="tileOperand")
                 if role == Operand.TARGET:
                     control.setMinimumWidth(64)
                     control.setMaximumWidth(108)
                     control.setAccessibleName("Etiqueta de destino")
                 else:
-                    control.addItems(_REGISTERS)
+                    control.setModel(registers)
                     control.setFixedWidth(52)
                     control.setAccessibleName(_ROLE_LABELS[role.value])
                 control.currentIndexChanged.connect(lambda value, role=role: self._choose(role, value))
@@ -366,12 +398,13 @@ QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
                 control.setCurrentIndex(value if value is not None and 0 <= value <= 31 else -1)
             control.blockSignals(False)
         self._known_labels = label_signature
-        if tile.labels:
-            self.label_button.setText(f"{tile.labels[0][:8]}:")
-            self.label_button.setToolTip("Etiquetas: " + ", ".join(tile.labels))
-        else:
-            self.label_button.setText("Etq.")
-            self.label_button.setToolTip("Añadir una etiqueta")
+        if previous is None or previous.labels != tile.labels:
+            if tile.labels:
+                self.label_button.setText(f"{tile.labels[0][:8]}:")
+                self.label_button.setToolTip("Etiquetas: " + ", ".join(tile.labels))
+            else:
+                self.label_button.setText("Etq.")
+                self.label_button.setToolTip("Añadir una etiqueta")
 
     def _choose(self, role: Operand, current: int) -> None:
         if self.tile is not None and current >= 0:
@@ -396,13 +429,13 @@ QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
         if state == self._marker:
             return
         self._marker = state
-        self.body.setProperty("marker", state)
-        refresh_style(self.body)
+        self.body.marker = state
+        self.body.update()
         address = f"0x{self.index * 4:04X}"
         prefix = {"next": "▶ ", "executed": "✓ ", "fault": "! "}.get(state, "")
+        self.address.ink = QColor({"next": "#1D4ED8", "executed": "#047857",
+                                   "fault": "#BE123C"}.get(state, "#526176"))
         self.address.setText(prefix + address)
-        color = {"next": "#1D4ED8", "executed": "#047857", "fault": "#BE123C"}.get(state, "#64748B")
-        self.address.setStyleSheet(f"font: bold 10.5px 'Consolas'; color: {color};")
         self.address.setToolTip({"next": "PC visible", "executed": "Instrucción ejecutada",
                                  "fault": "Instrucción con error"}.get(state, address))
 
@@ -515,9 +548,11 @@ class TileTrack(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.by_mnemonic = {spec.mnemonic: spec for spec in catalogue}
         self.parser = parser
+        self._registers = QStringListModel(_REGISTERS, self)
         self.tiles: tuple[TileNode, ...] = ()
         self.rows: list[TileRow] = []
         self._marked: set[int] = set()
+        self._labels: tuple[str, ...] = ()
         self.canvas = TrackCanvas()
         self.stack = QVBoxLayout(self.canvas)
         self.stack.setContentsMargins(8, 8, 8, 10)
@@ -553,7 +588,7 @@ class TileTrack(QScrollArea):
                     row = bucket.popleft()
                     row.set_index(index)
                 else:
-                    row = TileRow(index, self.by_mnemonic[tile.mnemonic], self.parser)
+                    row = TileRow(index, self.by_mnemonic[tile.mnemonic], self.parser, self._registers)
                     row.edited.connect(self.edited.emit)
                     row.reorder.connect(self.reorder.emit)
                     row.remove.connect(self.remove.emit)
@@ -566,7 +601,9 @@ class TileTrack(QScrollArea):
                     row.deleteLater()
         labels = tuple(dict.fromkeys(label for tile in tiles for label in tile.labels))
         for row, tile in zip(self.rows, tiles, strict=True):
-            row.set_model(tile, labels)
+            if row.tile != tile or labels != self._labels:
+                row.set_model(tile, labels)
+        self._labels = labels
 
     def mark(self, pc: int, executed: int | None, fault: int | None) -> None:
         indices = {address // 4 for address in (pc, executed, fault) if address is not None}

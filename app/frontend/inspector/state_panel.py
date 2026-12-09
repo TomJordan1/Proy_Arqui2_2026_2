@@ -12,6 +12,8 @@ from app.paths import resource_path
 _DISPLAY = Qt.ItemDataRole.DisplayRole
 _BACKGROUND = Qt.ItemDataRole.BackgroundRole
 _TOOLTIP = Qt.ItemDataRole.ToolTipRole
+_REGISTER_ROWS = tuple(range(32))
+_MEMORY_ROWS = tuple(range(DATA_SIZE // 4))
 
 
 def _word(value: int, base: str) -> str:
@@ -30,7 +32,7 @@ class StateTable(QAbstractTableModel):
         self.trace = None
         self.base = "Hex"
         self.flash = False
-        self.rows = tuple(range(32 if registers else DATA_SIZE // 4))
+        self.rows = _REGISTER_ROWS if registers else _MEMORY_ROWS
         self.lock_icon = QIcon(str(resource_path("public/icons/lock.svg"))) if registers else None
 
     def rowCount(self, parent=QModelIndex()) -> int:
@@ -47,19 +49,51 @@ class StateTable(QAbstractTableModel):
     def set_flash(self, active: bool) -> None:
         if self.flash != active:
             self.flash = active
-            if self.rows:
-                self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 2), [_BACKGROUND])
+            highlighted = self._highlight_row(self.trace)
+            if highlighted in self.rows:
+                i = self.rows.index(highlighted)
+                self.dataChanged.emit(self.index(i, 0), self.index(i, 2), [_BACKGROUND])
+
+    def _highlight_row(self, trace: StepTrace | None) -> int | None:
+        if trace is not None:
+            if self.registers and trace.reg_change:
+                return trace.reg_change[0]
+            if not self.registers and trace.mem_access:
+                return (trace.mem_access.address - DATA_BASE) // 4
+        return None
 
     def update_state(self, snapshot: CpuSnapshot, trace: StepTrace | None, base: str, only_used: bool) -> None:
-        rows = tuple(sorted(snapshot.used_registers)) if only_used and self.registers else (
-            tuple(range(32)) if self.registers else self.rows)
+        rows = _REGISTER_ROWS if self.registers else _MEMORY_ROWS
+        if only_used and self.registers:
+            rows = tuple(sorted(snapshot.used_registers))
         if rows != self.rows:
             self.beginResetModel()
             self.rows, self.snapshot, self.trace, self.base = rows, snapshot, trace, base
             self.endResetModel()
-        elif (snapshot, trace, base) != (self.snapshot, self.trace, self.base):
-            self.snapshot, self.trace, self.base = snapshot, trace, base
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 2), [])
+            return
+        previous, old_trace, old_base = self.snapshot, self.trace, self.base
+        self.snapshot, self.trace, self.base = snapshot, trace, base
+        if base != old_base and rows:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(rows) - 1, 2), [_DISPLAY, _TOOLTIP])
+            return
+        changed: set[int] = set()
+        if self.registers and previous.registers != snapshot.registers:
+            changed.update(i for i in rows if previous.registers[i] != snapshot.registers[i])
+        if not self.registers and previous.memory != snapshot.memory:
+            changed.update(i for i in rows if previous.memory[i*4:i*4+4] != snapshot.memory[i*4:i*4+4])
+        if trace is not old_trace:
+            field = "reg_change" if self.registers else "mem_access"
+            if getattr(trace, field, None) != getattr(old_trace, field, None):
+                changed.update(i for t in (old_trace, trace) if (i := self._highlight_row(t)) is not None)
+        indices = [i for i, row in enumerate(rows) if row in changed] if changed else []
+        if indices:
+            start = end = indices[0]
+            for index in indices[1:]:
+                if index != end + 1:
+                    self.dataChanged.emit(self.index(start, 0), self.index(end, 2), [])
+                    start = index
+                end = index
+            self.dataChanged.emit(self.index(start, 0), self.index(end, 2), [])
 
     def data(self, index: QModelIndex, role=_DISPLAY):
         if not index.isValid():
@@ -209,13 +243,14 @@ class StatePanel(QFrame):
         self.dot_mem.setVisible(bool(trace and trace.mem_access))
         if trace and trace.mem_access:
             self.dot_mem.setText("Escrita" if trace.mem_access.write else "Leída")
-        if moved and follow and trace is not None and (trace.reg_change or trace.mem_access):
-            self.register_model.flash = bool(trace.reg_change)
-            self.memory_model.flash = bool(trace.mem_access)
-            self._flash_timer.start(420)
-        else:
-            self._clear_flash()
         self._render()
+        if moved:
+            self.register_model.set_flash(bool(follow and trace and trace.reg_change))
+            self.memory_model.set_flash(bool(follow and trace and trace.mem_access))
+            if self.register_model.flash or self.memory_model.flash:
+                self._flash_timer.start(420)
+        elif not follow:
+            self._clear_flash()
         if trace is not None and moved and follow:
             if trace.reg_change:
                 index = self.register_model.rows.index(trace.reg_change[0])

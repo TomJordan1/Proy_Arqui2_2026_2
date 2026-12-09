@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import hypot
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem, QGraphicsPathItem, QGraphicsPolygonItem, QGraphicsScene,
     QGraphicsSimpleTextItem, QGraphicsView,
@@ -123,6 +123,9 @@ class DatapathView(QGraphicsView):
         self._wires: dict[str, WireItems] = {}
         self._blocks: dict[BlockId, BlockItems] = {}
         self._leds: dict[str, LedItems] = {}
+        self._block_text: dict[BlockId, tuple[str, str, str]] = {}
+        self._block_styles: dict[BlockId, tuple[int, float, int]] = {}
+        self._led_styles: dict[str, tuple[bool, bool, bool]] = {}
         self._stage_items: list[QGraphicsPathItem] = []
         self._stage_labels: list[QGraphicsSimpleTextItem] = []
         self._pulse_strength: dict[BlockId, float] = {k: 0.0 for k in NODES}
@@ -195,7 +198,7 @@ class DatapathView(QGraphicsView):
             result.setFont(_font(11 if key != BlockId.MUXPC else 9, mono=True, bold=True))
             extra = QGraphicsSimpleTextItem(shape)
             extra.setFont(_font(9.5, mono=True))
-            extra.setBrush(QColor("#94A3B8"))
+            extra.setBrush(QColor("#A6B7CE"))
             self._blocks[key] = BlockItems(shape, result, extra)
 
             anim = QVariantAnimation(self)
@@ -241,6 +244,7 @@ class DatapathView(QGraphicsView):
             items.line.setPen(pen)
 
     def render_state(self, trace: StepTrace | None, phase: int, pc: int, packet_ms: int) -> None:
+        previous_phase = self.phase
         new_phase = trace is not self.trace or phase != self.phase
         new_pc = pc != self.pc
         self.trace, self.phase, self.pc = trace, phase, pc
@@ -252,16 +256,22 @@ class DatapathView(QGraphicsView):
 
         phase_trace = trace.phases[phase] if trace is not None and phase >= 0 else None
         self._active = set(phase_trace.active_blocks) if phase_trace else set()
+        previous_wires = self._active_wires
         self._active_wires = set(phase_trace.active_buses) if phase_trace else set()
 
-        if new_phase:
+        if phase != previous_phase:
             for index, (item, label) in enumerate(zip(self._stage_items, self._stage_labels)):
+                if previous_phase >= -1 and index not in (phase, previous_phase):
+                    continue
                 is_cur = index == phase
                 item.setPen(QPen(QColor(56, 189, 248, 125) if is_cur else QColor(51, 65, 85, 115), 1.4))
                 item.setBrush(QColor(56, 189, 248, 22) if is_cur else QColor(30, 41, 59, 72))
-                label.setBrush(QColor("#BAE6FD" if is_cur else "#64748B"))
+                label.setBrush(QColor("#BAE6FD" if is_cur else "#A6B7CE"))
 
-            for key, items in self._wires.items():
+        if new_phase:
+            changed_wires = self._wires if previous_phase == -2 else previous_wires ^ self._active_wires
+            for key in changed_wires:
+                items = self._wires[key]
                 wire = WIRES[key]
                 active = key in self._active_wires
                 color = QColor(wire.color if active else "#64748B")
@@ -328,10 +338,15 @@ class DatapathView(QGraphicsView):
             on = getattr(signals, field)
             selected = self.selected == key
             hovered = self._hovered == key
+            style = (on, selected, hovered)
+            if self._led_styles.get(key) == style:
+                continue
+            self._led_styles[key] = style
             led.box.setBrush(QColor("#0F172A" if on else "#1E293B"))
             border_color = QColor("#FBBF24") if (selected or hovered) else QColor(accent if on else "#334155")
             led.box.setPen(QPen(border_color, 1.8 if selected else (1.4 if hovered or on else 1.0)))
-            led.dot.setBrush(QColor(accent if on else "#475569"))
+            led.dot.setBrush(QColor(accent) if on else QBrush(Qt.BrushStyle.NoBrush))
+            led.dot.setPen(QPen(Qt.PenStyle.NoPen) if on else QPen(QColor("#A6B7CE"), 1.1))
             if on:
                 halo_col = QColor(accent)
                 halo_col.setAlpha(85)
@@ -347,17 +362,25 @@ class DatapathView(QGraphicsView):
 
     def _set_block_text(self, key: BlockId, main: str, extra: str) -> None:
         items = self._blocks[key]
+        accent = "#34D399" if key == BlockId.PC and self.phase == 3 else NODES[key].accent
+        previous = self._block_text.get(key)
+        content = (main, extra, accent)
+        if previous == content:
+            return
+        self._block_text[key] = content
         x, y, w, _ = NODES[key].rect
         center = x + w / 2 + (9 if key == BlockId.ALU else 0)
         top = y + (43 if key == BlockId.ALU else 43 if key == BlockId.MUXWB else 14 if key == BlockId.MUXPC else 28)
         for index, (item, text) in enumerate(((items.primary, main), (items.secondary, extra))):
-            item.setText(QFontMetricsF(item.font()).elidedText(text, Qt.TextElideMode.ElideRight, w - 15))
-            _center(item, center, top + 16 * index)
-        accent = "#34D399" if key == BlockId.PC and self.phase == 3 else NODES[key].accent
-        items.primary.setBrush(QColor(accent).lighter(130))
+            if previous is None or previous[index] != text:
+                item.setText(QFontMetricsF(item.font()).elidedText(text, Qt.TextElideMode.ElideRight, w - 15))
+                _center(item, center, top + 16 * index)
+        if previous is None or previous[2] != accent:
+            items.primary.setBrush(QColor(accent).lighter(130))
 
     def _style_block(self, key: BlockId) -> None:
         shape = self._blocks[key].shape
+        node = NODES[key]
         selected = self.selected == key
         hovered = self._hovered == key.value
         highlighted = selected or key in self._active or hovered
@@ -370,16 +393,23 @@ class DatapathView(QGraphicsView):
             color = QColor("#38BDF8").lighter(round(105 + 45 * pulse))
             width = 2.4 + 2.2 * pulse
         else:
-            color = QColor(NODES[key].accent)
+            color = QColor(node.accent)
             if hovered:
                 color = color.lighter(120)
             elif self.trace and not highlighted:
-                color = color.darker(145)
+                color = QColor("#657892")
             width = 2.4 if highlighted else 1.5
 
-        shape.setPen(QPen(color, width))
         dimmed = bool(self.trace) and not highlighted and pulse <= 0.01
-        shape.setOpacity(0.42 if dimmed else 1.0)
+        fill = QColor(node.fill)
+        fill.setAlpha(140 if dimmed else 255)
+        style = (color.rgba(), width, fill.rgba())
+        previous = self._block_styles.get(key)
+        if previous != style:
+            self._block_styles[key] = style
+            shape.setPen(QPen(color, width))
+            if previous is None or previous[2] != style[2]:
+                shape.setBrush(fill)
 
     def _pulse(self, key: BlockId) -> None:
         anim = self._pulse_anims[key]

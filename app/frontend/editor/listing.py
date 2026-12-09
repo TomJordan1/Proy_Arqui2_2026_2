@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHeaderView, QTableView
 
 from app.backend.contracts import AssemblyListing
+from app.frontend.styles.theme import COLORS
 
 
 class ListingModel(QAbstractTableModel):
@@ -38,13 +39,9 @@ class ListingModel(QAbstractTableModel):
             col = index.column()
             if row.pc == self.active:
                 return QColor("#7DD3FC" if col == 1 else "#FFFFFF")
-            if col == 0:
-                return QColor("#64748B")
-            if col == 1:
-                return QColor("#94A3B8")
-            if col == 3:
-                return QColor("#94A3B8")
-            return QColor("#F1F5F9")
+            if row.pc in (self.invalid, self.executed) or col == 2:
+                return QColor(COLORS["technical-text"])
+            return QColor(COLORS["technical-muted"])
         elif role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             text = " ".join(f"{label}:" for label in row.labels)
             instruction = f"{text} {row.assembly}".strip()

@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox,
+    QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
     QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -25,7 +25,7 @@ from app.frontend.editor.tiles import TileTrack, Toolbox
 from app.frontend.editor.tutor_panel import BottomDockWidget
 from app.frontend.inspector.state_panel import StatePanel
 from app.frontend.overlays.cards import BlockInspectorPopover, FloatingStepGuideCard, Toast
-from app.frontend.styles.theme import STYLESHEET, refresh_style
+from app.frontend.styles.theme import refresh_style, style_combo_popup
 from app.paths import resource_path
 
 _PHASE_LABELS = ("1. Búsqueda", "2. Decodif.", "3. Ejecución", "4. Escritura")
@@ -75,7 +75,6 @@ class MainWindow(QMainWindow):
         self.root = QWidget(objectName="root")
         self.setCentralWidget(self.root)
         self.root.installEventFilter(self)
-        self.setStyleSheet(STYLESHEET)
         shell = QVBoxLayout(self.root)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
@@ -146,6 +145,7 @@ class MainWindow(QMainWindow):
         row.addWidget(divider)
         row.addSpacing(4)
         self.programs = QComboBox(objectName="programSelector")
+        style_combo_popup(self.programs)
         self.programs.setAccessibleName("Programa activo")
         self.programs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.programs.setMinimumContentsLength(23)
@@ -161,8 +161,15 @@ class MainWindow(QMainWindow):
                              (self.import_s, self._import_file), (self.delete, self._delete_program)):
             button.clicked.connect(slot)
             row.addWidget(button)
+        self.program_actions = _button("Más", "programActions", "Más acciones del programa")
+        actions = QMenu(self.program_actions)
+        self.duplicate_program = actions.addAction("Duplicar como personal", self._duplicate_program)
+        self.rename_program = actions.addAction("Renombrar", self._rename_program)
+        self.program_actions.setMenu(actions)
+        row.addWidget(self.program_actions)
         row.addStretch()
         self.speed = QComboBox(objectName="speed")
+        style_combo_popup(self.speed)
         self.speed.setAccessibleName("Velocidad")
         self.speed.addItems(("Lento", "Normal", "Rápido"))
         self.speed.setCurrentText("Normal")
@@ -354,14 +361,18 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as error:
             self._saved = {}
             self.toast.post(str(error))
+        self._show_programs()
+
+    def _show_programs(self) -> None:
+        personal = sorted(self._saved.values(), key=lambda record: (record.draft.title.casefold(), record.program_id))
         self.programs.blockSignals(True)
         self.programs.clear()
         self.programs.addItem("Sin guardar", "")
-        for heading, records in (("Ejemplos integrados", self._examples), ("Mis programas", self._saved)):
+        for heading, records in (("Ejemplos integrados", self._examples.values()), ("Mis programas", personal)):
             self.programs.addItem(heading, None)
             self.programs.model().item(self.programs.count() - 1).setEnabled(False)
-            for index, record in enumerate(records.values(), 1):
-                prefix = f"Ej. {index} · " if records is self._examples else ""
+            for index, record in enumerate(records, 1):
+                prefix = f"Ej. {index} · " if record.program_id in self._examples else ""
                 self.programs.addItem(prefix + record.draft.title, record.program_id)
         self._sync_selector()
         self.programs.blockSignals(False)
@@ -382,9 +393,19 @@ class MainWindow(QMainWindow):
         if self._baseline == self.session.draft:
             return True
         options = QMessageBox.StandardButton
-        answer = QMessageBox.question(self, "Cambios del programa", "¿Guardar los cambios del programa actual?",
-                                      options.Save | options.Discard | options.Cancel, options.Cancel)
+        answer = self._confirm_program("Cambios del programa", "¿Guardar los cambios del programa actual?",
+                                       {options.Save: "Guardar", options.Discard: "Descartar",
+                                        options.Cancel: "Cancelar"}, options.Cancel)
         return answer == options.Discard or (answer == options.Save and self._save_program())
+
+    def _confirm_program(self, title, message, labels, default):
+        dialog = QMessageBox(QMessageBox.Icon.Question, title, message, parent=self)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        for button, label in labels.items():
+            dialog.addButton(button).setText(label)
+        dialog.setDefaultButton(default)
+        dialog.setEscapeButton(default)
+        return dialog.exec()
 
     def _choose_program(self, index: int) -> None:
         key = self.programs.itemData(index)
@@ -415,7 +436,8 @@ class MainWindow(QMainWindow):
             return False
         self.program_id = record.program_id
         self._baseline = record.draft
-        self._refresh_programs()
+        self._saved[record.program_id] = record
+        self._show_programs()
         self._render()
         self.audio.play("save")
         self.toast.post("Guardado en Mis programas.")
@@ -424,7 +446,8 @@ class MainWindow(QMainWindow):
     def _import_file(self) -> None:
         if self._may_leave():
             path, _ = QFileDialog.getOpenFileName(self, "Importar ensamblador RV32I", "",
-                                                 "Ensamblador RISC-V (*.s)")
+                                                 "Ensamblador RISC-V (*.s)", "",
+                                                 QFileDialog.Option.DontUseNativeDialog)
             if path:
                 self.import_path(Path(path))
 
@@ -441,19 +464,58 @@ class MainWindow(QMainWindow):
         self.toast.post("Archivo importado como fichas.")
         return True
 
-    def _delete_program(self) -> None:
-        if self.program_id not in self._saved:
-            return
-        title = self._saved[self.program_id].draft.title
-        if QMessageBox.question(self, "Eliminar programa", f"¿Eliminar «{title}» de Mis programas?") != QMessageBox.StandardButton.Yes:
+    def _duplicate_program(self) -> None:
+        title, ok = QInputDialog.getText(self, "Duplicar programa", "Nombre de la copia en Mis programas",
+                                         text=f"{self.session.draft.title} (copia)")
+        if not ok:
             return
         try:
-            self.session.delete_program(self.program_id)
+            record = self.session.duplicate_program(title)
         except (OSError, ValueError) as error:
             self.toast.post(str(error))
             return
+        self._saved[record.program_id] = record
+        self._show_programs()
+        self._load_record(record)
+        self.toast.post("Copia guardada en Mis programas.")
+
+    def _rename_program(self) -> None:
+        current = self._saved.get(self.program_id)
+        if current is None:
+            return
+        title, ok = QInputDialog.getText(self, "Renombrar programa", "Nuevo nombre en Mis programas",
+                                         text=current.draft.title)
+        if not ok:
+            return
+        try:
+            record = self.session.rename_current_program(current.program_id, title)
+        except (OSError, ValueError) as error:
+            self.toast.post(str(error))
+            return
+        self._baseline = record.draft
+        self._saved[record.program_id] = record
+        self._show_programs()
+        self.toast.post("Programa renombrado.")
+
+    def _delete_program(self) -> None:
+        current = self._saved.get(self.program_id)
+        if current is None:
+            return
+        message = f"¿Eliminar «{current.draft.title}» de Mis programas?"
+        if self._baseline != self.session.draft:
+            message += "\nTambién se perderán los cambios sin guardar de este programa."
+        options = QMessageBox.StandardButton
+        if self._confirm_program("Eliminar programa", message, {options.Yes: "Eliminar", options.No: "Cancelar"},
+                                 options.No) != options.Yes:
+            return
+        try:
+            self.session.delete_program(current.program_id)
+        except (OSError, ValueError) as error:
+            self.toast.post(str(error))
+            return
+        del self._saved[current.program_id]
         self._load_record(SavedProgram("", ProgramDraft()))
-        self._refresh_programs()
+        self._show_programs()
         self.toast.post("Programa eliminado.")
 
     def _set_tiles(self, tiles: tuple[TileNode, ...], undo: bool = False) -> None:
@@ -736,10 +798,12 @@ class MainWindow(QMainWindow):
     def _refresh_controls(self) -> None:
         running = self.session.state == SessionState.RUNNING
         locked = running or self.cleaner.busy
-        for widget in (self.programs, self.new, self.save, self.import_s, self.delete, self.prepare,
+        for widget in (self.programs, self.new, self.save, self.import_s, self.program_actions, self.prepare,
                        self.show_clean, self.track, self.library):
             widget.setEnabled(not locked)
-        self.delete.setVisible(self.program_id in self._saved)
+        managed = self.program_id in self._saved
+        self.delete.setEnabled(not locked and managed)
+        self.rename_program.setEnabled(not locked and managed)
         self.eraser_hint.setText("Pulsa o barre sobre las fichas" if self.cleaner.eraser else "Mantén para limpiar todo")
         if self.clean_bar.property("eraser") != self.cleaner.eraser:
             self.clean_bar.setProperty("eraser", self.cleaner.eraser)
