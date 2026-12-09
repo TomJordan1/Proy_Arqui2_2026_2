@@ -317,7 +317,7 @@ class TutorStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class TutorMessage:
-    source: Literal["Tú", "DeepSeek", "Referencia local", "TIKU"]
+    source: Literal["Tú", "Tutor TIKU", "Referencia local", "TIKU"]
     text: str
 
 

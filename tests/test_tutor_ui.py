@@ -117,7 +117,7 @@ def test_accept_button_is_the_only_path_from_preview_to_program(desk):
 def test_tutor_html_rendering_activity_and_exercise_card(desk):
     window, client = desk
     dock, tutor = window.builder_dock, window.tutor
-    assert "Tutor RV32I listo" in dock.panel.history.toPlainText()
+    assert "Tutor TIKU listo" in dock.panel.history.toPlainText()
 
     # size_button on asm_tab expands assembly listing without switching to Tutor
     click(dock.size_button)
@@ -161,3 +161,32 @@ def test_tutor_html_rendering_activity_and_exercise_card(desk):
     wait_until(lambda: window.session.state == SessionState.FINISHED, seconds=3.0)
     click(dock.panel.check)
     assert dock.panel._goal_chips[0].property("goalState") == "ok"
+
+
+def test_explain_step_uses_auto_tool_choice_and_continuation_omits_repeated_header(desk):
+    window, client = desk
+    dock, tutor = window.builder_dock, window.tutor
+    click(dock.tutor_tab)
+    assert tutor.configure(TEST_KEY, False)
+
+    click(dock.panel.explain)
+    assert client.calls[-1].payload["tool_choice"] == "auto"
+    assert not dock.panel.reset_chat.isEnabled()
+
+    long_reply = (
+        "Primer bloque explicando que en IF se lee la instrucción de IMEM usando el PC actual "
+        "y se prepara el decodificador para identificar los registros fuente.\n\n"
+        "Segundo bloque explicando que en EX la ALU calcula el resultado y en WB se escribe el "
+        "valor final en el registro destino, actualizando el PC visible al destino.\n\n"
+        "Tercer bloque con la conclusión final sobre el estado de los registros activos en el paso."
+    )
+    client.respond(answer(long_reply))
+    plain = dock.panel.history.toPlainText()
+    assert plain.count("Tutor TIKU") == 1 and "DeepSeek" not in plain
+    assert "Primer bloque" in plain and "Tercer bloque" in plain
+    cursor = dock.panel.history.textCursor()
+    assert cursor.position() == dock.panel._reply_anchor
+    assert dock.panel.history.cursorRect(cursor).top() >= 0
+    assert dock.panel.reset_chat.isEnabled()
+    click(dock.panel.reset_chat)
+    assert "Memoria de la conversación reiniciada" in dock.panel.history.toPlainText()

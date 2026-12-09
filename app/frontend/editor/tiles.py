@@ -3,8 +3,10 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import replace
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, QStringListModel, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from math import cos, sin
+
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, QStringListModel, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
@@ -30,32 +32,301 @@ def _register_model() -> QStringListModel:
     return _REG_MODEL
 
 
-class TileBody(QFrame):
-    def __init__(self, object_name: str = "tileBody") -> None:
+class TileButton(QPushButton):
+    """Ficha de la biblioteca con elevación elástica y sombra en 2 capas sin QGraphicsDropShadowEffect."""
+
+    def __init__(self, spec: InstructionSpec, object_name: str, sound: Callable[[str], None] | None = None) -> None:
+        super().__init__(objectName=object_name)
+        self._mn_text = spec.mnemonic.upper()
+        self._syn_text = spec.syntax
+        self._sound = sound
+        top_hex, bottom_hex, bevel_hex, _ = FAMILY_COLORS[spec.family]
+        self._grad = QLinearGradient(0.0, -15.0, 0.0, 15.0)
+        self._grad.setColorAt(0.0, QColor(top_hex))
+        self._grad.setColorAt(1.0, QColor(bottom_hex))
+        border_col = QColor(bottom_hex)
+        self._pen_rest = QPen(border_col, 1.0)
+        self._pen_hover = QPen(border_col.lighter(122), 1.2)
+        self._pen_focus = QPen(QColor("#0F172A"), 2.0)
+        self._pen_bevel = QPen(QColor(bevel_hex), 2.0)
+        self._shadow_fuzzy = QColor(15, 23, 42, 24)
+        self._shadow_bevel = QColor(15, 23, 42, 58)
+        self._mn_font = QFont("Consolas")
+        self._mn_font.setPixelSize(12)
+        self._mn_font.setWeight(QFont.Weight.ExtraBold)
+        self._syn_font = QFont("Consolas")
+        self._syn_font.setPixelSize(11)
+        self._syn_font.setWeight(QFont.Weight.DemiBold)
+        self._mn_pen = QPen(QColor("#FFFFFF"))
+        self._syn_pen = QPen(QColor(255, 255, 255, 230))
+
+        self._hover_t = 0.0
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setDuration(150)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutBack)
+        self._hover_anim.valueChanged.connect(self._on_hover_step)
+        self.setStyleSheet(f"#{object_name} {{ background: transparent; border: none; }}")
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        half_h = max(1.0, (self.height() - 8.0) * 0.5)
+        self._grad.setStart(0.0, -half_h)
+        self._grad.setFinalStop(0.0, half_h)
+
+    def _on_hover_step(self, value: float) -> None:
+        self._hover_t = float(value)
+        self.update()
+
+    def _on_land_step(self, value: float) -> None:
+        self._land_t = float(value)
+        self.update()
+
+    def play_land(self) -> None:
+        self._land_anim.stop()
+        self._land_t = 0.0
+        self._land_anim.start()
+        self.update()
+
+    def _animate_to(self, target: float) -> None:
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_t)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._animate_to(1.0)
+        if self._sound is not None:
+            self._sound("hover")
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._animate_to(0.0)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        t = max(0.0, self._hover_t)
+        w, h = float(self.width()), float(self.height())
+        cx, cy = w * 0.5, h * 0.5
+        pill_rect = QRectF(-cx + 3.0, -cy + 3.0, max(1.0, w - 6.0), max(1.0, h - 8.0))
+
+        painter.translate(cx, cy - 1.5 * t)
+        scale = 1.0 + 0.014 * t
+        painter.scale(scale, scale)
+
+        offset_y = 3.0 + 2.0 * t
+        self._shadow_fuzzy.setAlpha(max(0, min(255, round(24 + 18 * t))))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._shadow_fuzzy)
+        painter.drawRoundedRect(
+            pill_rect.translated(0.0, offset_y).adjusted(-1.2 * t, -1.2 * t, 1.2 * t, 1.2 * t),
+            10.0, 10.0,
+        )
+
+        self._shadow_bevel.setAlpha(max(0, min(255, round(58 + 18 * t))))
+        painter.setBrush(self._shadow_bevel)
+        painter.drawRoundedRect(pill_rect.translated(0.0, 2.0 + 1.5 * t), 10.0, 10.0)
+
+        painter.setBrush(self._grad)
+        pen = self._pen_focus if self.hasFocus() else (self._pen_hover if t > 0.05 else self._pen_rest)
+        painter.setPen(pen)
+        painter.drawRoundedRect(pill_rect, 10.0, 10.0)
+
+        painter.setPen(self._pen_bevel)
+        painter.drawLine(QPointF(pill_rect.left() + 8.0, pill_rect.bottom()),
+                         QPointF(pill_rect.right() - 8.0, pill_rect.bottom()))
+
+        inner = pill_rect.adjusted(10.0, 0.0, -10.0, -1.0)
+        painter.setFont(self._mn_font)
+        painter.setPen(self._mn_pen)
+        mn_w = QFontMetricsF(self._mn_font).horizontalAdvance(self._mn_text) + 8.0
+        painter.drawText(inner, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._mn_text)
+
+        painter.setFont(self._syn_font)
+        painter.setPen(self._syn_pen)
+        avail = max(10.0, inner.width() - mn_w)
+        syn = QFontMetricsF(self._syn_font).elidedText(self._syn_text, Qt.TextElideMode.ElideRight, avail)
+        painter.drawText(inner, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, syn)
+
+
+class _TileBodyFrame(QFrame):
+    """Cuerpo de ficha en el carril con elevación elástica y sombra cacheada en paintEvent."""
+
+    hovered_entered = Signal()
+
+    def __init__(self, family: Family, object_name: str = "tileBody") -> None:
         super().__init__(objectName=object_name)
         self._marker = ""
+        self._eraser_hovered = False
+        self._shiver_phase = 0.0
+        self._hover_t = 0.0
+        self._land_t = 1.0
+
+        top_hex, bottom_hex, bevel_hex, _ = FAMILY_COLORS[family]
+        self._grad = QLinearGradient(0.0, 0.0, 0.0, 40.0)
+        self._grad.setColorAt(0.0, QColor(top_hex))
+        self._grad.setColorAt(1.0, QColor(bottom_hex))
+        border_col = QColor(bottom_hex)
+        self._pen_rest = QPen(border_col, 1.0)
+        self._pen_hover = QPen(border_col.lighter(122), 1.2)
+        self._bevel_pen = QPen(QColor(bevel_hex), 2.0)
+        self._eraser_pen = QPen(QColor("#FB7185"), 2.0)
+        self._stripe_pen = QPen(QColor(255, 255, 255, 42), 6.0)
+        self._shadow_fuzzy = QColor(15, 23, 42, 24)
+        self._shadow_bevel = QColor(15, 23, 42, 58)
+
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setDuration(150)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutBack)
+        self._hover_anim.valueChanged.connect(self._on_hover_step)
+
+        self._land_anim = QVariantAnimation(self)
+        self._land_anim.setDuration(280)
+        self._land_anim.setStartValue(0.0)
+        self._land_anim.setEndValue(1.0)
+        self._land_anim.setEasingCurve(QEasingCurve.Type.Linear)
+        self._land_anim.valueChanged.connect(self._on_land_step)
+        self.setStyleSheet("QFrame#tileBody { background: transparent; border: none; }")
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._grad.setStart(0.0, 0.0)
+        self._grad.setFinalStop(0.0, float(max(1, self.height())))
+
+    def _on_hover_step(self, value: float) -> None:
+        self._hover_t = float(value)
+        self.update()
+
+    def _on_land_step(self, value: float) -> None:
+        self._land_t = float(value)
+        self.update()
+
+    def play_land(self) -> None:
+        self._land_anim.stop()
+        self._land_t = 0.0
+        self._land_anim.start()
+        self.update()
+
+    def _animate_to(self, target: float) -> None:
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_t)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
 
     def set_marker(self, state: str) -> None:
         if state != self._marker:
             self._marker = state
             self.update()
 
+    def set_eraser_hover(self, active: bool, phase: float = 0.0) -> None:
+        if active != self._eraser_hovered or (active and phase != self._shiver_phase):
+            self._eraser_hovered = active
+            self._shiver_phase = phase
+            self.update()
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._animate_to(1.0)
+        self.hovered_entered.emit()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._animate_to(0.0)
+
     def paintEvent(self, event) -> None:
-        super().paintEvent(event)
-        spec = _MARKER_COLORS.get(self._marker)
-        if spec is None:
-            return
-        border, bevel, width = spec
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        t = max(0.0, self._hover_t)
+        w, h = float(self.width()), float(self.height())
+        lift = 2.0 * t
+        grow_x = 2.5 * t
+        grow_y = 0.8 * t
+        card_rect = QRectF(4.0 - grow_x, 5.0 - lift - grow_y, max(1.0, w - 8.0 + grow_x * 2.0), max(1.0, h - 11.0 + grow_y * 2.0))
+        if self._land_t < 1.0:
+            p = self._land_t
+            if p < 0.40:
+                u = p / 0.40
+                u = u * u * (3.0 - 2.0 * u)
+                sx = 1.03 - 0.05 * u
+                sy = 0.88 + 0.18 * u
+                dy = -4.0 + 5.5 * u
+            elif p < 0.72:
+                u = (p - 0.40) / 0.32
+                u = u * u * (3.0 - 2.0 * u)
+                sx = 0.98 + 0.03 * u
+                sy = 1.06 - 0.07 * u
+                dy = 1.5 - 2.2 * u
+            else:
+                u = (p - 0.72) / 0.28
+                u = u * u * (3.0 - 2.0 * u)
+                sx = 1.01 - 0.01 * u
+                sy = 0.99 + 0.01 * u
+                dy = -0.7 + 0.7 * u
+            max_sx = (w - 2.0) / max(1.0, card_rect.width())
+            sx = min(sx, max_sx)
+            cx, cy = w * 0.5, h * 0.5
+            painter.translate(cx, cy + dy)
+            painter.scale(sx, sy)
+            painter.translate(-cx, -cy)
+
+        self._shadow_fuzzy.setAlpha(max(0, min(255, round(24 + 18 * t))))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._shadow_fuzzy)
+        painter.drawRoundedRect(
+            card_rect.translated(0.0, 3.5 + 2.5 * t).adjusted(-1.5 * t, -1.5 * t, 1.5 * t, 1.5 * t),
+            11.0, 11.0,
+        )
+
+        self._shadow_bevel.setAlpha(max(0, min(255, round(58 + 18 * t))))
+        painter.setBrush(self._shadow_bevel)
+        painter.drawRoundedRect(card_rect.translated(0.0, 2.5 + 1.5 * t), 11.0, 11.0)
+
+        painter.setBrush(self._grad)
+        painter.setPen(self._pen_hover if t > 0.05 else self._pen_rest)
+        painter.drawRoundedRect(card_rect, 11.0, 11.0)
+
+        if self._eraser_hovered:
+            dx = sin(self._shiver_phase) * 1.4
+            dy = cos(self._shiver_phase * 1.3) * 0.9
+            angle = sin(self._shiver_phase * 0.85) * 0.8
+            painter.save()
+            painter.translate(card_rect.center())
+            painter.rotate(angle)
+            painter.translate(-card_rect.center() + QPointF(dx, dy))
+            clip = QPainterPath()
+            clip.addRoundedRect(card_rect, 11.0, 11.0)
+            painter.setClipPath(clip)
+            painter.setPen(self._stripe_pen)
+            span = int(card_rect.width() + card_rect.height())
+            for offset in range(-int(card_rect.height()), span, 16):
+                painter.drawLine(QPointF(card_rect.left() + offset, card_rect.top()),
+                                 QPointF(card_rect.left() + offset - card_rect.height(), card_rect.bottom()))
+            painter.setClipping(False)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(self._eraser_pen)
+            painter.drawRoundedRect(card_rect, 11.0, 11.0)
+            painter.restore()
+            return
+
+        spec = _MARKER_COLORS.get(self._marker)
+        if spec is None:
+            painter.setPen(self._bevel_pen)
+            painter.drawLine(QPointF(card_rect.left() + 8.0, card_rect.bottom()),
+                             QPointF(card_rect.right() - 8.0, card_rect.bottom()))
+            return
+        border, bevel, width = spec
         half = width / 2.0
-        rect = QRectF(self.rect()).adjusted(half, half, -half, -half)
+        m_rect = card_rect.adjusted(half, half, -half, -half)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(border, width))
-        painter.drawRoundedRect(rect, 9.0, 9.0)
+        painter.drawRoundedRect(m_rect, 10.0, 10.0)
         painter.setPen(QPen(bevel, 2.0))
-        painter.drawLine(QPoint(round(rect.left() + 8), round(rect.bottom())),
-                         QPoint(round(rect.right() - 8), round(rect.bottom())))
+        painter.drawLine(QPointF(m_rect.left() + 8.0, m_rect.bottom()),
+                         QPointF(m_rect.right() - 8.0, m_rect.bottom()))
+
+
+TileBody = _TileBodyFrame
 
 
 def tile_style(family: Family, selector: str) -> str:
@@ -111,6 +382,7 @@ class Toolbox(QFrame):
         self.categories = {}
         for family in Family:
             row = QPushButton(objectName="catBtn")
+            row.setCursor(Qt.CursorShape.PointingHandCursor)
             row.setCheckable(True)
             row.setChecked(family == self.active)
             row.setFixedHeight(26)
@@ -159,26 +431,13 @@ class Toolbox(QFrame):
         column.setSpacing(6)
         for spec in catalogue:
             name = spec.mnemonic.upper()
-            button = QPushButton(objectName=f"lib_{spec.mnemonic}")
+            button = TileButton(spec, f"lib_{spec.mnemonic}", self.sound)
             button.setProperty("libraryMnemonic", spec.mnemonic.value)
             button.setAccessibleName(f"Añadir {name}")
-            button.setToolTip(f"{name} · formato {spec.format}\n{spec.description}")
+            button.setToolTip(f"{name} (formato {spec.format})\n{spec.description}")
             button.setStatusTip(f"{name} (Fmt {spec.format}): {spec.description}")
-            button.setFixedHeight(32)
+            button.setFixedHeight(38)
             button.setCursor(Qt.CursorShape.OpenHandCursor)
-            button.setStyleSheet(tile_style(spec.family, f"#{button.objectName()}"))
-            inner = QHBoxLayout(button)
-            inner.setContentsMargins(10, 0, 10, 2)
-            inner.setSpacing(6)
-            mn_lbl = QLabel(name)
-            mn_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            mn_lbl.setStyleSheet("color: #FFFFFF; font: 800 11.5px 'Consolas'; background: transparent;")
-            syn_lbl = QLabel(spec.syntax)
-            syn_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            syn_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            syn_lbl.setStyleSheet("color: rgba(255,255,255,230); font: 600 10.5px 'Consolas'; background: transparent;")
-            inner.addWidget(mn_lbl)
-            inner.addWidget(syn_lbl, 1)
             button.setMouseTracking(True)
             button.installEventFilter(self)
             button.clicked.connect(lambda checked=False, mn=spec.mnemonic: self.inserted.emit(mn))
@@ -223,8 +482,6 @@ class Toolbox(QFrame):
     def eventFilter(self, watched, event) -> bool:
         if event.type() in (QEvent.Type.Enter, QEvent.Type.FocusIn) and watched.statusTip():
             self.tip.setText(watched.statusTip())
-            if event.type() == QEvent.Type.Enter:
-                self.sound("hover")
         return False
 
     def show_return(self, enabled: bool) -> None:
@@ -268,8 +525,8 @@ class TileRow(QFrame):
         self._imm_timer = QTimer(self, interval=150, singleShot=True)
         self._imm_timer.timeout.connect(self._flush_immediate)
         self.setProperty("tileIndex", index)
-        self.setMinimumHeight(38)
-        self.setFixedHeight(38)
+        self.setMinimumHeight(42)
+        self.setFixedHeight(42)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(2, 0, 2, 1)
         layout.setSpacing(6)
@@ -279,12 +536,11 @@ class TileRow(QFrame):
         self.address.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.address)
 
-        self.body = TileBody("tileBody")
+        self.body = _TileBodyFrame(spec.family, "tileBody")
         self.body.setProperty("tileDragIndex", index)
         self.body.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.body.setStyleSheet(tile_style(spec.family, "QFrame#tileBody"))
         inner = QHBoxLayout(self.body)
-        inner.setContentsMargins(8, 3, 6, 4)
+        inner.setContentsMargins(13, 6, 11, 8)
         inner.setSpacing(4)
         mnemonic = QLabel(spec.mnemonic.upper(), objectName="tileMnemonic")
         mnemonic.setProperty("tileDragIndex", index)
@@ -301,6 +557,7 @@ class TileRow(QFrame):
                 inner.addWidget(paren_l)
             if role == Operand.IMM:
                 control = QLineEdit()
+                control.setCursor(Qt.CursorShape.ArrowCursor)
                 control.setMaxLength(12)
                 control.setMaximumWidth(70)
                 low, high = spec.immediate_range
@@ -310,6 +567,7 @@ class TileRow(QFrame):
                 control.editingFinished.connect(self._flush_immediate)
             else:
                 control = QComboBox()
+                control.setCursor(Qt.CursorShape.PointingHandCursor)
                 if role == Operand.TARGET:
                     control.setMinimumWidth(64)
                     control.setMaximumWidth(108)
@@ -327,11 +585,13 @@ class TileRow(QFrame):
         inner.addStretch()
 
         self.label_button = QPushButton("Etq.")
+        self.label_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.label_button.setAccessibleName("Editar etiquetas de esta línea")
         self.label_button.clicked.connect(self._edit_label)
         inner.addWidget(self.label_button)
 
         grip = TileGrip("⠿")
+        grip.setCursor(Qt.CursorShape.OpenHandCursor)
         grip.setProperty("tileDragIndex", index)
         grip.setToolTip("Arrastra, usa ↑ o ↓ para mover la ficha o Supr para quitarla.")
         grip.setAccessibleName(f"Mover o quitar la ficha {spec.mnemonic.upper()}")
@@ -342,6 +602,9 @@ class TileRow(QFrame):
         inner.addWidget(grip)
         layout.addWidget(self.body, 1)
         self.mark("")
+
+    def play_land(self) -> None:
+        self.body.play_land()
 
     def set_index(self, index: int) -> None:
         if self.index != index:
@@ -516,7 +779,7 @@ class MagneticSlot(QFrame):
         label = f"Soltar aquí ({mnemonic.upper()})" if mnemonic is not None else "Soltar aquí"
         self._label.setText(label)
         self._addr.setText(addr)
-        self._text = f"{label} · {addr}"
+        self._text = f"{label}: {addr}"
 
     def text(self) -> str:
         return self._text
@@ -549,6 +812,7 @@ class TileTrack(QScrollArea):
     reorder = Signal(int, int)
     remove = Signal(int)
     row_created = Signal(object)
+    row_hovered = Signal()
 
     def __init__(self, catalogue: tuple[InstructionSpec, ...], parser: Callable[[str], int], parent=None) -> None:
         super().__init__(parent, objectName="tileTrack", widgetResizable=True)
@@ -597,6 +861,8 @@ class TileTrack(QScrollArea):
                     if bucket:
                         row = bucket.popleft()
                         row.tile = None
+                        row.body._land_anim.stop()
+                        row.body._land_t = 1.0
                         row.set_drag_dimmed(False)
                         row.set_index(index)
                     else:
@@ -604,6 +870,7 @@ class TileTrack(QScrollArea):
                         row.edited.connect(self.edited.emit)
                         row.reorder.connect(self.reorder.emit)
                         row.remove.connect(self.remove.emit)
+                        row.body.hovered_entered.connect(self.row_hovered.emit)
                         self.row_created.emit(row)
                     self.stack.insertWidget(index, row)
                     row.show()

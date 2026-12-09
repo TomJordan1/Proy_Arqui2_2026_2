@@ -2,7 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox,
@@ -34,10 +34,95 @@ _PACKET_MS = {"Lento": 365, "Normal": 250, "Rápido": 120}
 
 def _button(text: str, name: str, tip: str = "") -> QPushButton:
     button = QPushButton(text, objectName=name)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
     if tip:
         button.setToolTip(tip)
         button.setAccessibleName(tip)
     return button
+
+
+class HoverCleanPill(QFrame):
+    """Píldora horizontal en la cabecera que revela Borrador y Limpiar todo al hacer hover o fijar."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent, objectName="cleanGroup")
+        self._pinned = False
+        self._eraser = False
+        self._holding = False
+        row = _line(self, (2, 2, 2, 2), 3)
+        self.toggle = _button("Limpiar", "showClean", "Mostrar Borrador y Limpiar todo")
+        self.toggle.setCheckable(True)
+        row.addWidget(self.toggle)
+
+        self.options = QWidget(objectName="cleanOptions")
+        opt_row = _line(self.options, (0, 0, 0, 0), 3)
+        self.eraser = _button("Borrador", "eraser")
+        self.eraser.setCheckable(True)
+        self.clear_all = HoldButton()
+        self.clear_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        opt_row.addWidget(self.eraser)
+        opt_row.addWidget(self.clear_all)
+        self.options.setMaximumWidth(0)
+        row.addWidget(self.options)
+
+        self._anim = QPropertyAnimation(self.options, b"maximumWidth", self)
+        self._anim.setDuration(180)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.toggle.toggled.connect(self._on_toggled)
+
+    def _target_width(self) -> int:
+        return min(240, self.options.layout().sizeHint().width() + 2)
+
+    def _set_expanded(self, expanded: bool, animate: bool = True) -> None:
+        target = self._target_width() if expanded else 0
+        self._anim.stop()
+        if animate and self.isVisible():
+            if self.options.maximumWidth() != target:
+                self._anim.setStartValue(self.options.maximumWidth())
+                self._anim.setEndValue(target)
+                self._anim.start()
+        else:
+            self.options.setMaximumWidth(target)
+            self.options.updateGeometry()
+            self.updateGeometry()
+            if self.parentWidget() is not None and self.parentWidget().layout() is not None:
+                self.parentWidget().layout().activate()
+            self.layout().activate()
+            self.options.layout().activate()
+        if self.property("expanded") != expanded:
+            self.setProperty("expanded", expanded)
+            refresh_style(self)
+
+    def _on_toggled(self, checked: bool) -> None:
+        self._pinned = checked
+        if checked:
+            self._set_expanded(True, animate=False)
+        else:
+            self.sync_state(self._eraser, self._holding)
+
+    def sync_state(self, eraser: bool, holding: bool) -> None:
+        self._eraser = eraser
+        self._holding = holding
+        if self.property("eraser") != eraser:
+            self.setProperty("eraser", eraser)
+            refresh_style(self)
+        keep_open = self._pinned or eraser or holding or self.underMouse()
+        if keep_open and not self._pinned and self.options.maximumWidth() == 0:
+            self._set_expanded(True, animate=True)
+        elif keep_open:
+            self._set_expanded(True, animate=False)
+        else:
+            self._set_expanded(False, animate=True)
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        if self.isEnabled():
+            self._set_expanded(True, animate=True)
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        if not (self._pinned or self._eraser or self._holding):
+            self._set_expanded(False, animate=True)
 
 
 def _line(host: QWidget, margins: tuple[int, int, int, int], spacing: int = 5) -> QHBoxLayout:
@@ -78,7 +163,7 @@ class MainWindow(QMainWindow):
         self._render_timer.timeout.connect(self._render)
         self._fit_timer = QTimer(self, interval=60, singleShot=True)
         self._fit_timer.timeout.connect(self._fit_height)
-        self.setWindowTitle("TIKU — Simulador RV32I")
+        self.setWindowTitle("TIKU: Simulador RV32I")
         self.setMinimumSize(1280, 720)
         self.resize(1440, 810)
         self.logo = QIcon(str(resource_path("public/tiku_logo.svg")))
@@ -210,26 +295,21 @@ class MainWindow(QMainWindow):
         row.addStretch()
         self.undo = _button("↶", "undo", "Deshacer (Ctrl+Z)")
         self.undo.clicked.connect(self._undo)
-        self.prepare = _button("Preparar", "prepare")
+        self.prepare = _button(
+            "Preparar",
+            "prepare",
+            "Ensambla y valida tu programa y reinicia el CPU a cero (PC, registros y memoria) listo para ejecutar.",
+        )
         self.prepare.clicked.connect(self._prepare)
-        self.show_clean = _button("Limpiar ▾", "showClean", "Mostrar Borrador y Limpiar todo")
-        self.show_clean.setCheckable(True)
+        self.clean_group = HoverCleanPill()
+        self.show_clean = self.clean_group.toggle
+        self.eraser = self.clean_group.eraser
+        self.clear_all = self.clean_group.clear_all
+        self.show_clean.toggled.connect(self._toggle_clean)
         row.addWidget(self.undo)
         row.addWidget(self.prepare)
-        row.addWidget(self.show_clean)
+        row.addWidget(self.clean_group)
         layout.addWidget(bar)
-        self.clean_bar = QFrame(objectName="cleanBar")
-        clean_row = _line(self.clean_bar, (7, 3, 7, 3), 4)
-        self.eraser_hint = QLabel("Pulsa o barre sobre las fichas", objectName="eraserHint")
-        clean_row.addWidget(self.eraser_hint, 1)
-        self.eraser = _button("Borrador", "eraser")
-        self.eraser.setCheckable(True)
-        self.clear_all = HoldButton()
-        clean_row.addWidget(self.eraser)
-        clean_row.addWidget(self.clear_all)
-        self.show_clean.toggled.connect(self._toggle_clean)
-        self.clean_bar.hide()
-        layout.addWidget(self.clean_bar)
         self.diagnostic_bar = QFrame(objectName="builderDiagnostic")
         diagnostic = _line(self.diagnostic_bar, (7, 2, 7, 2), 5)
         self.diagnostic_label = QLabel()
@@ -243,7 +323,8 @@ class MainWindow(QMainWindow):
         self.track = TileTrack(self._catalogue, self.session.parse_immediate)
         self.track.edited.connect(self._edit_tile)
         self.track.reorder.connect(self._reorder_tile)
-        self.track.remove.connect(lambda index: self._erase_tile(index, True))
+        self.track.remove.connect(lambda index: self.cleaner.animate_remove(index, True))
+        self.track.row_hovered.connect(lambda: self.audio.play("hover"))
         layout.addWidget(self.track, 1)
         self.listing = AssemblyView()
         self.listing.clicked.connect(lambda index: self.track.follow(index.row()))
@@ -295,8 +376,14 @@ class MainWindow(QMainWindow):
         for button in (self.zoom_out, self.zoom_reset, self.zoom_in):
             zoom_group.addWidget(button)
         controls.addLayout(zoom_group)
-        self.fullscreen = _button("⤢", "fullscreen", "Ver procesador a pantalla completa (Esc para salir)")
-        self.replay = _button("↻ Reproducir fases", "replay")
+        self._expand_icon = QIcon(str(resource_path("public/icons/expand.svg")))
+        self._restore_icon = QIcon(str(resource_path("public/icons/restore.svg")))
+        self.fullscreen = _button("", "fullscreen", "Ver procesador a pantalla completa (Esc para salir)")
+        self.fullscreen.setIcon(self._expand_icon)
+        self.fullscreen.setIconSize(QSize(13, 13))
+        self.replay = _button("Reproducir fases", "replay")
+        self.replay.setIcon(QIcon(str(resource_path("public/icons/replay.svg"))))
+        self.replay.setIconSize(QSize(13, 13))
         for button in (self.fullscreen, self.replay):
             controls.addWidget(button)
         controls.addStretch()
@@ -371,7 +458,7 @@ class MainWindow(QMainWindow):
             self.programs.addItem(heading, None)
             self.programs.model().item(self.programs.count() - 1).setEnabled(False)
             for index, record in enumerate(records.values(), 1):
-                prefix = f"Ej. {index} · " if records is self._examples else ""
+                prefix = f"Ej. {index}: " if records is self._examples else ""
                 self.programs.addItem(prefix + record.draft.title, record.program_id)
         self._sync_selector()
         self.programs.blockSignals(False)
@@ -549,7 +636,8 @@ class MainWindow(QMainWindow):
             if self.track.rows:
                 target = min(start_slot, len(self.track.rows) - 1)
                 self.track.follow(target)
-                animate_tile_land(self.root, self.track, target, self.particles)
+                for row_idx in range(target, len(self.track.rows)):
+                    animate_tile_land(self.root, self.track, row_idx, self.particles)
             self.toast.post("Fichas insertadas.", undo=True)
         else:
             self.toast.post("El borrador cambió o está en ejecución. Revisa la propuesta.")
@@ -564,7 +652,6 @@ class MainWindow(QMainWindow):
             self.toast.post("Programa restaurado.")
 
     def _toggle_clean(self, show: bool) -> None:
-        self.clean_bar.setVisible(show)
         if not show:
             self.cleaner.set_eraser_mode(False)
             self.cleaner.cancel_hold()
@@ -627,13 +714,23 @@ class MainWindow(QMainWindow):
         self._play_phase_sound()
 
     def _replay(self) -> None:
-        if self.session.current_trace is not None:
-            if self.replay_timer.isActive():
-                self.replay_timer.stop()
+        if self.replay_timer.isActive():
+            self.replay_timer.stop()
+            return
+        self.track.flush_edits()
+        self.audio.unlock()
+        if self.session.current_trace is None:
+            if not self.session.can_step or not self.session.draft.tiles:
                 return
-            self._replay_index = 0
-            self._replay_next()
+            self.session.step_phase()
+            if self.session.current_trace is None:
+                return
+            self._replay_index = 1
             self.replay_timer.start(_PACKET_MS[self.speed.currentText()] * 2 + 50)
+            return
+        self._replay_index = 0
+        self._replay_next()
+        self.replay_timer.start(_PACKET_MS[self.speed.currentText()] * 2 + 50)
 
     def _replay_next(self) -> None:
         same = self.session.phase_index == self._replay_index
@@ -722,13 +819,15 @@ class MainWindow(QMainWindow):
         self.toolbar.setVisible(not self._expanded_diagram)
         self.dock.setVisible(not self._expanded_diagram)
         if self._expanded_diagram:
-            self.fullscreen.setText("Restaurar")
+            self.fullscreen.setIcon(self._restore_icon)
+            self.fullscreen.setToolTip("Salir de pantalla completa (Esc)")
             self._was_maximized = self.isMaximized()
             self.datapath.setMaximumHeight(16777215)
             self.datapath.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             self.showFullScreen()
         else:
-            self.fullscreen.setText("⤢")
+            self.fullscreen.setIcon(self._expand_icon)
+            self.fullscreen.setToolTip("Ver procesador a pantalla completa (Esc para salir)")
             self.datapath.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             if self._was_maximized:
                 self.showMaximized()
@@ -759,13 +858,11 @@ class MainWindow(QMainWindow):
         running = self.session.state == SessionState.RUNNING
         locked = running or self.cleaner.busy
         for widget in (self.programs, self.new, self.save, self.import_s, self.delete, self.prepare,
-                       self.show_clean, self.track, self.library):
+                       self.clean_group, self.show_clean, self.track, self.library):
             widget.setEnabled(not locked)
         self.delete.setVisible(self.program_id in self._saved)
-        self.eraser_hint.setText("Pulsa o barre sobre las fichas" if self.cleaner.eraser else "Mantén para limpiar todo")
-        if self.clean_bar.property("eraser") != self.cleaner.eraser:
-            self.clean_bar.setProperty("eraser", self.cleaner.eraser)
-            refresh_style(self.clean_bar)
+        holding = self.cleaner.charge.state() == QVariantAnimation.State.Running or self.clear_all.isDown()
+        self.clean_group.sync_state(self.cleaner.eraser, holding)
         self.clear_all.setEnabled(not locked and bool(self.track.rows))
         self.undo.setEnabled(not locked and self.session.can_undo)
         self.step.setEnabled(self.session.can_step and not self.cleaner.busy)
@@ -775,7 +872,10 @@ class MainWindow(QMainWindow):
         self.history_back.setEnabled(not running and self.session.can_back)
         self.history_next.setEnabled(not running and self.session.can_forward)
         trace_available = self.session.current_trace is not None
-        self.replay.setEnabled(not running and trace_available)
+        can_replay = not running and not self.cleaner.busy and (
+            trace_available or (self.session.can_step and bool(self.session.draft.tiles))
+        )
+        self.replay.setEnabled(can_replay)
         for button in self.phase_buttons:
             button.setEnabled(not running and trace_available)
         self.builder_dock.panel.set_editable(not locked, self.session.program_version)

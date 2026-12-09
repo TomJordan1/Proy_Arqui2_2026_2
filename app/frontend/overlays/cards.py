@@ -92,6 +92,7 @@ class FloatingStepGuideCard(QFrame):
         grid.setColumnStretch(0, 1)
 
         close = QPushButton("×", objectName="closeGuide")
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
         close.setAccessibleName("Cerrar guía")
         close.setFixedSize(20, 18)
         close.clicked.connect(self.dismissed.emit)
@@ -101,6 +102,7 @@ class FloatingStepGuideCard(QFrame):
         arrows.setSpacing(4)
         for text, name, signal in (("‹", "Fase anterior", self.back_requested), ("›", "Siguiente fase", self.step_requested)):
             button = QPushButton(text)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setAccessibleName(name)
             button.setFixedSize(22, 20)
             button.clicked.connect(signal.emit)
@@ -125,7 +127,7 @@ class FloatingStepGuideCard(QFrame):
 
     def render_state(self, trace: StepTrace, phase: int) -> None:
         entry = trace.guide[phase]
-        self.title.setText(f"{entry.code} · {entry.label.upper()}")
+        self.title.setText(f"{entry.code}: {entry.label.upper()}")
         self.asm.setText(QFontMetrics(self.asm.font()).elidedText(trace.instruction.assembly, Qt.TextElideMode.ElideRight, 130))
         self.step_badge.setText(f"Paso {trace.snapshot.step}")
         self.body.setText(entry.body_es)
@@ -143,13 +145,22 @@ class FloatingStepGuideCard(QFrame):
                 dot.setChecked(active)
                 if active:
                     dot.setFixedSize(16, 6)
-                    dot.setStyleSheet("background: #38BDF8; border: none; border-radius: 3px; padding: 0px;")
+                    dot.setStyleSheet(
+                        "QPushButton { background: #38BDF8; border: none; border-radius: 3px; padding: 0px; }"
+                        "QPushButton:hover { background: #7DD3FC; }"
+                    )
                 elif index < phase:
                     dot.setFixedSize(7, 7)
-                    dot.setStyleSheet("background: #0369A1; border: none; border-radius: 3px; padding: 0px;")
+                    dot.setStyleSheet(
+                        "QPushButton { background: #0369A1; border: none; border-radius: 3px; padding: 0px; }"
+                        "QPushButton:hover { background: #38BDF8; }"
+                    )
                 else:
                     dot.setFixedSize(7, 7)
-                    dot.setStyleSheet("background: #334155; border: none; border-radius: 3px; padding: 0px;")
+                    dot.setStyleSheet(
+                        "QPushButton { background: #334155; border: none; border-radius: 3px; padding: 0px; }"
+                        "QPushButton:hover { background: #64748B; }"
+                    )
 
     def place(self, minimum_left: int = 0) -> None:
         self._minimum_left = minimum_left

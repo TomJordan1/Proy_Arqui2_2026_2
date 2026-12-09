@@ -187,19 +187,21 @@ class DatapathView(QGraphicsView):
             _center(label, rect[0] + rect[2] / 2, 11)
             self._stage_labels.append(label)
         for key, wire in WIRES.items():
-            path = QPainterPath(QPointF(*wire.points[0]))
-            for point in wire.points[1:]:
-                path.lineTo(QPointF(*point))
-            shadow = scene.addPath(path)
-            line = scene.addPath(path)
             tip = QPointF(*wire.points[-1])
             prev = QPointF(*wire.points[-2])
             direction = tip - prev
             direction /= hypot(direction.x(), direction.y())
             normal = QPointF(-direction.y(), direction.x())
-            arrow = scene.addPolygon(QPolygonF((tip, tip - direction * 7 + normal * 3.5,
-                                               tip - direction * 7 - normal * 3.5)))
+            path = QPainterPath(QPointF(*wire.points[0]))
+            for point in wire.points[1:-1]:
+                path.lineTo(QPointF(*point))
+            path.lineTo(tip - direction * 6.0)
+            shadow = scene.addPath(path)
+            line = scene.addPath(path)
+            arrow = scene.addPolygon(QPolygonF((tip, tip - direction * 8.0 + normal * 3.8,
+                                               tip - direction * 8.0 - normal * 3.8)))
             arrow.setPen(QPen(Qt.PenStyle.NoPen))
+            arrow.setZValue(1)
             label = scene.addSimpleText(wire.label, _font(9, mono=True, bold=True))
             _center(label, *wire.text_anchor)
             self._wires[key] = WireItems(line, shadow, arrow, label)
@@ -242,7 +244,7 @@ class DatapathView(QGraphicsView):
             led_path.addRoundedRect(QRectF(x, 104, 40, 21), 6, 6)
             box = QGraphicsPathItem(led_path, control)
             box.setData(0, key)
-            box.setToolTip(f"{key} · {desc}")
+            box.setToolTip(f"{key}: {desc}")
             box.setZValue(1)
             halo = QGraphicsEllipseItem(x + 2.5, 109.0, 11, 11, box)
             halo.setPen(QPen(Qt.PenStyle.NoPen))
@@ -296,7 +298,10 @@ class DatapathView(QGraphicsView):
                 color = QColor(wire.color if active else "#64748B")
                 glow = QColor(wire.color)
                 glow.setAlpha(68)
-                items.glow.setPen(QPen(glow, 7.5) if (active and packet_ms > 0) else _NO_PEN)
+                items.glow.setPen(
+                    QPen(glow, 7.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
+                    if (active and packet_ms > 0) else _NO_PEN
+                )
                 pen = QPen(color, 3.3 if active else 2.0)
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -559,6 +564,14 @@ class DatapathView(QGraphicsView):
         self.press = self.last_pan = None
         self._set_cursor_shape(None)
         event.accept()
+
+    def leaveEvent(self, event) -> None:
+        if self._hovered is not None:
+            previous = self._hovered
+            self._hovered = None
+            self._style_key(previous)
+        self._set_cursor_shape(None)
+        super().leaveEvent(event)
 
     def _select(self, key: str) -> None:
         self.selected = key

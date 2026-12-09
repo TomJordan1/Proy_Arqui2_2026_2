@@ -188,7 +188,7 @@ def _render_markdown_html(text: str) -> str:
     return body
 
 
-def _message_html(message: TutorMessage) -> str:
+def _message_html(message: TutorMessage, continuation: bool = False) -> str:
     body = _render_markdown_html(message.text)
     if message.source == "Tú":
         return (
@@ -199,12 +199,17 @@ def _message_html(message: TutorMessage) -> str:
             f'<div style="font-size:11.5px; color:#FFFFFF;">{body}</div>'
             '</td></tr></table>'
         )
-    if message.source == "DeepSeek":
+    if message.source == "Tutor TIKU":
+        header = (
+            ""
+            if continuation
+            else '<div style="font-size:10px; font-weight:700; color:#38BDF8; margin-bottom:2px;">Tutor TIKU</div>'
+        )
         return (
             '<table width="100%" cellpadding="0" cellspacing="0" style="margin:3px 0;">'
             '<tr><td style="background:#131C2E; border-left:3px solid #38BDF8; '
             'padding:6px 9px; border-radius:6px;">'
-            '<div style="font-size:10px; font-weight:700; color:#38BDF8; margin-bottom:2px;">DeepSeek</div>'
+            f'{header}'
             f'<div style="font-size:11.5px; color:#E2E8F0;">{body}</div>'
             '</td><td width="8%"></td></tr></table>'
         )
@@ -214,7 +219,7 @@ def _message_html(message: TutorMessage) -> str:
             '<tr><td style="background:#0F292E; border-left:3px solid #2DD4BF; '
             'padding:6px 9px; border-radius:6px;">'
             '<div style="font-size:10px; font-weight:700; color:#5EEAD4; margin-bottom:2px;">'
-            'Referencia local &middot; Manual RV32I</div>'
+            'Referencia local (Manual RV32I)</div>'
             f'<div style="font-size:11.5px; color:#CCFBF1;">{body}</div>'
             '</td><td width="8%"></td></tr></table>'
         )
@@ -233,7 +238,7 @@ def _message_html(message: TutorMessage) -> str:
     return (
         '<table width="100%" cellpadding="0" cellspacing="0" style="margin:3px 0;">'
         f'<tr><td style="background:{bg}; border-left:3px solid {accent}; padding:5px 8px; border-radius:6px;">'
-        f'<span style="font-size:10px; font-weight:700; color:{accent};">TIKU &middot; </span>'
+        f'<span style="font-size:10px; font-weight:700; color:{accent};">TIKU: </span>'
         f'<span style="font-size:11px; color:{fg};">{body}</span>'
         '</td></tr></table>'
     )
@@ -248,9 +253,9 @@ def _welcome_html() -> str:
         '<table width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0;">'
         '<tr><td style="background:#131C2E; border-left:3px solid #38BDF8; padding:8px 10px;">'
         '<div style="font-size:11.5px; font-weight:700; color:#F8FAFC; margin-bottom:3px;">'
-        'Tutor RV32I listo</div>'
+        'Tutor TIKU listo</div>'
         '<div style="font-size:11px; color:#94A3B8; margin-bottom:6px;">'
-        'Consulta cualquier instrucción offline o conecta tu clave de DeepSeek para analizar pasos y retos.</div>'
+        'Consulta cualquier instrucción offline o conecta tu clave para analizar pasos y retos.</div>'
         '<div style="font-size:11px; line-height:1.8;">'
         f'<a href="prompt:¿Qué hace lw?" {chip}>[ ¿Qué hace lw? ]</a>&nbsp;&nbsp;'
         f'<a href="prompt:Explica el paso actual. Contrasta el PC y el efecto observado." {chip}>[ Explicar paso ]</a>&nbsp;&nbsp;'
@@ -340,6 +345,8 @@ class TutorPanel(QFrame):
         self._version = -1
         self._expanded = False
         self._has_messages = False
+        self._last_source: str | None = None
+        self._reply_anchor = 0
         self._tool_text = ""
         self._pulse_step = 0
         self._pulse_timer = QTimer(self)
@@ -371,7 +378,7 @@ class TutorPanel(QFrame):
 
         self.history = QTextBrowser(objectName="tutorHistory")
         self.history.setOpenLinks(False)
-        self.history.setAccessibleName("Historial del Tutor IA")
+        self.history.setAccessibleName("Historial de Tutor TIKU")
         self.history.setMinimumHeight(60)
         self.history.anchorClicked.connect(self._on_anchor_clicked)
         layout.addWidget(self.history, 1)
@@ -395,12 +402,14 @@ class TutorPanel(QFrame):
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(5)
         self.explain = _button("Explicar paso", "explainStep", "Explicar el paso y la fase que se están inspeccionando")
-        self.explain.clicked.connect(lambda: self._ask("Explica el paso actual. Contrasta el PC y el efecto observado.", DETAIL))
+        self.explain.clicked.connect(lambda: self._ask("Explica el paso actual. Contrasta el PC y el efecto observado."))
         self.propose = _button("Proponer", "proposeProgram", "Validar una propuesta desde el texto escrito")
         self.propose.clicked.connect(lambda: self._ask(self._take_input() or _DEFAULT_PROPOSAL, PROPOSE))
         self.new_exercise = _button("Ejercicio", "newExercise", "Generar un ejercicio desde el objetivo escrito")
         self.new_exercise.clicked.connect(self._new_exercise)
-        for button in (self.explain, self.propose, self.new_exercise):
+        self.reset_chat = _button("Reiniciar charla", "resetTutorChat", "Limpiar la memoria de la conversación actual")
+        self.reset_chat.clicked.connect(self._reset_chat)
+        for button in (self.explain, self.propose, self.new_exercise, self.reset_chat):
             actions.addWidget(button)
         actions.addStretch()
         layout.addWidget(self.quick)
@@ -408,7 +417,7 @@ class TutorPanel(QFrame):
         form = QHBoxLayout()
         form.setSpacing(5)
         self.prompt = QLineEdit(objectName="tutorPrompt")
-        self.prompt.setAccessibleName("Consulta al Tutor IA")
+        self.prompt.setAccessibleName("Consulta a Tutor TIKU")
         self.prompt.setPlaceholderText("Pregunta sobre RV32I o describe un programa…")
         self.prompt.setMaxLength(800)
         self.prompt.returnPressed.connect(self._send)
@@ -441,8 +450,8 @@ class TutorPanel(QFrame):
         row = QHBoxLayout()
         row.setSpacing(5)
         self.key_input = QLineEdit(objectName="deepseekKey")
-        self.key_input.setAccessibleName("Clave API de DeepSeek")
-        self.key_input.setPlaceholderText("Pega tu clave de DeepSeek")
+        self.key_input.setAccessibleName("Clave de acceso del Tutor TIKU")
+        self.key_input.setPlaceholderText("Pega tu clave de acceso")
         self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_input.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.key_input.setMaxLength(200)
@@ -588,6 +597,10 @@ class TutorPanel(QFrame):
         self.wants_expand.emit()
         self.tutor.new_exercise(self._take_input())
 
+    def _reset_chat(self) -> None:
+        self._sound("uiClick")
+        self.tutor.reset_conversation()
+
     def _hint(self) -> None:
         self._sound("uiClick")
         self.close_settings()
@@ -617,9 +630,21 @@ class TutorPanel(QFrame):
         if not self._has_messages:
             self._has_messages = True
             self.history.clear()
+        continuation = message.source == "Tutor TIKU" and self._last_source == "Tutor TIKU"
+        self._last_source = message.source
         self.history.moveCursor(QTextCursor.MoveOperation.End)
-        self.history.insertHtml(_message_html(message))
-        self.history.moveCursor(QTextCursor.MoveOperation.End)
+        if message.source == "Tutor TIKU":
+            if not continuation:
+                self._reply_anchor = self.history.textCursor().position()
+            self.history.insertHtml(_message_html(message, continuation=continuation))
+            cursor = self.history.textCursor()
+            cursor.setPosition(self._reply_anchor)
+            self.history.setTextCursor(cursor)
+            bar = self.history.verticalScrollBar()
+            bar.setValue(bar.value() + self.history.cursorRect(cursor).top() - 6)
+        else:
+            self.history.insertHtml(_message_html(message, continuation=continuation))
+            self.history.moveCursor(QTextCursor.MoveOperation.End)
 
     def _on_tool_used(self, tool_name: str) -> None:
         self._tool_text = _TOOL_LABELS.get(tool_name, f"Ejecutando {tool_name}...")
@@ -631,7 +656,7 @@ class TutorPanel(QFrame):
 
     def _update_activity_text(self) -> None:
         dots = "." * (self._pulse_step + 1)
-        base = self._tool_text or "Consultando DeepSeek"
+        base = self._tool_text or "Consultando Tutor TIKU"
         self.activity_label.setText(f"{base.rstrip('.')} {dots}")
 
     def _render_exercise(self) -> None:
@@ -697,7 +722,7 @@ class TutorPanel(QFrame):
             self._pulse_timer.stop()
             self._tool_text = ""
 
-        for button in (self.send, self.explain, self.propose, self.new_exercise, self.save_key, self.key_input):
+        for button in (self.send, self.explain, self.propose, self.new_exercise, self.reset_chat, self.save_key, self.key_input):
             button.setEnabled(not busy)
         self.balance.setEnabled(self.tutor.has_key and not busy)
         self.remove_key.setEnabled(not busy and (self.tutor.has_key or status == TutorStatus.ERROR))
@@ -713,7 +738,7 @@ class TutorPanel(QFrame):
             self.close_settings()
             self.wants_expand.emit()
             action = "Añadir" if preview.mode == "append" else "Sustituir el borrador"
-            self.proposal_title.setText(f"{action} · {len(preview.tiles)} fichas validadas")
+            self.proposal_title.setText(f"{action}: {len(preview.tiles)} fichas validadas")
             self.preview_rows.set_preview(preview)
         self._update_preview_access()
 
@@ -757,7 +782,7 @@ class BottomDockWidget(QFrame):
         row.setContentsMargins(6, 4, 6, 4)
         row.setSpacing(5)
         self.asm_tab = _button("Ensamblador RV32I", "assemblyTab")
-        self.tutor_tab = _button("Tutor IA", "tutorTab")
+        self.tutor_tab = _button("Tutor TIKU", "tutorTab")
         group = QButtonGroup(self)
         for button in (self.asm_tab, self.tutor_tab):
             button.setCheckable(True)
@@ -770,7 +795,7 @@ class BottomDockWidget(QFrame):
         self.badge.setTextFormat(Qt.TextFormat.PlainText)
         row.addWidget(self.badge)
         row.addStretch()
-        self.key_button = _button("Clave", "configureDeepSeek", "Configurar la clave de API de DeepSeek")
+        self.key_button = _button("Clave", "configureDeepSeek", "Configurar la clave de acceso del Tutor TIKU")
         self.key_button.clicked.connect(self._configure)
         row.addWidget(self.key_button)
         self.size_button = _button("Ampliar", "expandTutor", "Ampliar o contraer el panel inferior")
@@ -844,7 +869,7 @@ class BottomDockWidget(QFrame):
         self.panel.toggle_settings()
 
     def _update_tutor_tab_label(self, preview: ProposalPreview | None) -> None:
-        self.tutor_tab.setText("Tutor IA · Propuesta" if preview is not None else "Tutor IA")
+        self.tutor_tab.setText("Tutor TIKU (Propuesta)" if preview is not None else "Tutor TIKU")
 
     def set_diagnostic(self, diagnostic: Diagnostic | None) -> None:
         self.asm_tab.setText("Ensamblador RV32I !" if diagnostic and diagnostic.code != "E_EMPTY" else "Ensamblador RV32I")
@@ -854,5 +879,5 @@ class BottomDockWidget(QFrame):
         state = self.tutor.status
         self.badge.setText(state.value)
         self.badge.setToolTip(self.tutor.notice)
-        self.badge.setAccessibleName(f"Tutor IA. {state.value}")
+        self.badge.setAccessibleName(f"Tutor TIKU. {state.value}")
         self.badge.setStyleSheet(f"color: {_COLORS[state]}; font-size: 10px; font-weight: 700;")

@@ -136,7 +136,7 @@ class StateTable(QAbstractTableModel):
                     return QColor("#FDE68A") if self.flash else QColor("#DFECFF")
                 return None
             if role == _TOOLTIP and row == 0:
-                return "x0 · fijo a cero. Cualquier escritura se descarta."
+                return "x0: fijo a cero. Cualquier escritura se descarta."
             delta = f"{_word(change[1], 'Dec')} → {_word(change[2], 'Dec')}" if hit else ""
             values = (f"x{row}", delta, _word(self.snapshot.registers[row], self.base))
         else:

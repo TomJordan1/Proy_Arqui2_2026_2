@@ -4,6 +4,7 @@ import json
 import pytest
 from PySide6.QtCore import QObject, Signal
 
+from app.backend.assistant.context import ContextManager, split_response_chunks
 from app.backend.assistant.controller import AssistantController
 from app.backend.assistant.credentials import CredentialStore
 from app.backend.assistant.deepseek_client import ApiFailure, MODEL
@@ -163,8 +164,9 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     assert payload["model"] == MODEL and payload["thinking"]["type"] == "disabled"
     assert payload["tool_choice"]["function"]["name"] == DETAIL
     text = payload["messages"][-1]["content"]
-    assert '"fase":"ID"' in text and '"pc_visible":"0x0000"' in text and '"memoria_no_nula":{}' in text
+    assert '"fase":"ID"' in text and '"pc_visible":"0x0000"' in text and '"memoria_no_nula"' not in text
     assert '"registros_no_nulos":{"x1":7}' in text
+    assert '"0x0000: addi x1, x0, 7"' in text
     session.step_phase()
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "historial", "params": {"last_n": 8}}),
                               call_tool(DETAIL, {"scope": "memoria", "params": {"start": 4100, "words": 1}}, "c2")))
@@ -176,7 +178,7 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     assert memory["memoria"] == [{"direccion": "0x1004", "bytes_le": "00 00 00 00", "palabra": 0}]
     client.respond(answer("En el paso 1, x1 recibió 7 y la fase ID conserva el PC en 0x0000."))
     assert observed == [DETAIL, DETAIL]
-    assert tutor.transcript[-1].source == "DeepSeek"
+    assert tutor.transcript[-1].source == "Tutor TIKU"
     assert "paso 1, versión 1" in tutor.transcript[-2].text
     assert session.snapshot.step == 3
 
@@ -245,16 +247,30 @@ def test_cancel_and_old_completion_do_not_mutate_new_turn(tutor_fixture):
     assert not any("Texto atrasado" in item.text for item in tutor.transcript)
 
 
-def test_history_sends_six_prior_turns_at_most(tutor_fixture):
+def test_history_sends_four_prior_turns_at_most_and_notifies_trim_once(tutor_fixture):
     tutor, _session, client, _ = tutor_fixture
     tutor.configure(TEST_KEY, False)
-    for n in range(9):
+    for n in range(7):
         tutor.ask(f"Explica los registros {n}")
         client.respond(answer(f"Explicación breve del turno {n}."))
     tutor.ask("Revisa el estado actual")
     sent = client.calls[-1].payload["messages"]
-    assert len(sent) == 14 and sent[1]["content"] == "Explica los registros 3"
-    assert len(tutor.transcript) == 19
+    assert len(sent) == 10 and sent[1]["content"] == "Explica los registros 3"
+    trim_notices = [m for m in tutor.transcript if "Para ahorrar tokens" in m.text]
+    assert len(trim_notices) == 1
+
+    tutor.reset_conversation()
+    assert not tutor._turns and not tutor._trimmed_notified
+    assert "Memoria de la conversación reiniciada" in tutor.transcript[-1].text
+
+    for n in range(5):
+        tutor.ask(f"Nueva consulta {n}")
+        client.respond(answer(f"Respuesta {n}."))
+    trim_notices = [m for m in tutor.transcript if "Para ahorrar tokens" in m.text]
+    assert len(trim_notices) == 2
+
+    tutor.new_exercise("Suma básica")
+    assert not tutor._turns and not tutor._trimmed_notified
 
 
 def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):
@@ -305,6 +321,8 @@ def test_step_simulator_tool_advances_session_and_updates_turn_view(tutor_fixtur
 
     assert tutor.ask("Avanza una fase paso a paso")
     client.respond(tool_calls(call_tool("step_simulator", {"mode": "phase", "steps": 1})))
+    step_delta = json.loads(client.calls[-1].payload["messages"][-1]["content"])
+    assert "programa" not in step_delta and step_delta["paso"] == 1
     assert session.snapshot.step == 1 and session.phase_index == 0
     client.respond(answer("Avancé a la fase IF de la primera instrucción."))
     assert not any("corresponde al paso" in msg.text for msg in tutor.transcript)
@@ -313,3 +331,106 @@ def test_step_simulator_tool_advances_session_and_updates_turn_view(tutor_fixtur
     client.respond(tool_calls(call_tool("step_simulator", {"mode": "instruction", "steps": 1})))
     assert session.phase_index == 3 and session.snapshot.registers[1] == 7
     client.respond(answer("Listo, ya se completó WB y x1 vale 7."))
+
+
+def test_split_response_chunks_preserves_markdown_blocks_and_merges_short_tail():
+    short = "x1 vale 7 tras ejecutar `addi x1, x0, 7`."
+    assert split_response_chunks(short) == [short]
+
+    long_md = (
+        "En la fase IF se obtiene la instrucción desde IMEM usando el PC actual y se prepara la lectura "
+        "para la etapa de decodificación donde se identifican los registros fuente y el inmediato.\n\n"
+        "### Tabla de registros\n"
+        "| Reg | Valor |\n"
+        "|---|---|\n"
+        "| x1 | 7 |\n"
+        "| x2 | 5 |\n\n"
+        "```asm\n"
+        "addi x1, x0, 7\n"
+        "addi x2, x0, 5\n"
+        "add x3, x1, x2\n"
+        "```\n\n"
+        "Luego en EX la ALU suma los operandos y en WB escribe el resultado en el banco de registros, "
+        "actualizando el PC visible al destino siguiente.\n\n"
+        "Nota final."
+    )
+    chunks = split_response_chunks(long_md)
+    assert len(chunks) >= 2
+    assert any("| x1 | 7 |\n| x2 | 5 |" in c for c in chunks)
+    assert any("```asm\naddi x1, x0, 7\naddi x2, x0, 5\nadd x3, x1, x2\n```" in c for c in chunks)
+    assert not any(c.strip().endswith("### Tabla de registros") for c in chunks)
+    assert len(chunks[-1]) >= 80
+
+
+def test_chunked_response_keeps_unified_history_single_ready_and_static_prefix(tutor_fixture):
+    tutor, _session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    added, ready = [], []
+    tutor.message_added.connect(added.append)
+    tutor.response_ready.connect(ready.append)
+
+    tutor.ask("Explica el flujo completo")
+    payload = client.calls[-1].payload
+    assert payload["max_tokens"] == 900
+    base_prefix = payload["messages"][0]["content"]
+
+    long_reply = (
+        "Primer párrafo con explicación detallada sobre la lectura de la instrucción en IF y la decodificación "
+        "de sus campos en ID para preparar los operandos necesarios en el banco de registros.\n\n"
+        "Segundo párrafo con el cálculo de la ALU en EX y la escritura final del resultado en WB sobre el "
+        "registro destino x1, dejando el PC listo para la siguiente dirección secuencial.\n\n"
+        "Tercer párrafo resumiendo que x0 permanece siempre en cero y no cambia nunca."
+    )
+    client.respond(answer(long_reply))
+
+    deepseek_msgs = [m for m in added if m.source == "Tutor TIKU"]
+    assert len(deepseek_msgs) >= 2
+    assert len(ready) == 1 and ready[0] == deepseek_msgs[-1]
+
+    tutor.ask("Propón otra variante", PROPOSE)
+    followup = client.calls[-1].payload
+    assert followup["messages"][0]["content"].startswith(base_prefix)
+    assert followup["messages"][-2] == {"role": "assistant", "content": long_reply}
+
+
+def test_split_caps_max_chunks_protects_inline_markdown_and_skips_exercise(tutor_fixture):
+    many_paras = "\n\n".join(
+        f"Párrafo número {i} con suficiente texto para superar el límite de trescientos cuarenta caracteres "
+        f"cuando se combina con otros bloques y forzar múltiples burbujas en el panel."
+        for i in range(8)
+    )
+    chunks = split_response_chunks(many_paras)
+    assert len(chunks) == 4
+
+    inline_text = (
+        "En RV32I puedes usar p. ej. `addi x1, x0, 1. 2` o **nota. importante** sin que se corte en medio "
+        "de una expresión en línea ni en 1. primer elemento cuando el párrafo supera el tamaño objetivo "
+        "para dividir la respuesta en el panel inferior del simulador." * 2
+    )
+    inline_chunks = split_response_chunks(inline_text)
+    assert all("`addi x1, x0, 1. 2`" in c for c in inline_chunks if "`addi" in c)
+    assert all("**nota. importante**" in c for c in inline_chunks if "**nota" in c)
+    assert not any(c.rstrip().endswith(("p.", "ej.", "1.")) for c in inline_chunks)
+
+    tutor, _session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    added = []
+    tutor.message_added.connect(added.append)
+    tutor.new_exercise("Ejercicio largo")
+    long_statement = "Calcula la suma iterativa paso a paso verificando cada registro intermedio. " * 7
+    client.respond(answer(json.dumps({
+        "title": "Ejercicio extenso",
+        "statement": long_statement.strip(),
+        "goals": [{"kind": "register", "location": 3, "value": 10}],
+    })))
+    assert len([m for m in added if m.source == "Tutor TIKU"]) == 1
+
+
+def test_compact_snapshot_omits_empty_keys_and_formats_labels(tutor_fixture):
+    tutor, _session, _client, _ = tutor_fixture
+    compact = ContextManager.compact(tutor._facade.capture())
+    assert "memoria_no_nula" not in compact
+    assert "registros_no_nulos" not in compact
+    assert "traza" not in compact
+    assert "diagnostico" not in compact
+    assert compact["programa"]["filas"][0].startswith("0x0000: ")

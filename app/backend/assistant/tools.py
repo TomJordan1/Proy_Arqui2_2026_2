@@ -132,7 +132,7 @@ class ToolHandlers:
             raise ProtocolError("Usa mode='phase' o mode='instruction'.")
         steps = int_field(obj.get("steps", 1), 1, 4)
         new_view = self._facade.step_simulator(mode, steps)
-        return ToolResult(ContextManager.compact(new_view), stepped_view=new_view)
+        return ToolResult(ContextManager.compact(new_view, include_program=False), stepped_view=new_view)
 
     @staticmethod
     def _verdict(diagnostics: tuple, size: int) -> dict:

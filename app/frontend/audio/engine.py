@@ -62,6 +62,13 @@ _RECIPES: dict[str, tuple[tuple, ...]] = {
         ("tone", "sine", 520, 150, 0.18, 0.18, 0.055, 0.005),
         ("noise", 0.14, 0.12, 0.02),
     ),
+    "rocket": (
+        ("noise", 0.16, 0.18, 0.0),
+        ("tone", "sine", 140, 260, 0.13, 0.22, 0.0, 0.006),
+        ("tone", "triangle", 280, 1180, 0.34, 0.24, 0.10, 0.010),
+        ("noise", 0.30, 0.14, 0.12),
+        ("tone", "sine", 620, 1480, 0.22, 0.16, 0.20, 0.008),
+    ),
     "undo": (
         ("tone", "triangle", 330, 660, 0.080, 0.20, 0.0, 0.004),
         ("tone", "sine", 660, 987.77, 0.085, 0.17, 0.05, 0.004),
@@ -195,7 +202,11 @@ def _synthesize_samples(kind: str) -> array:
         step = int(kind.split(":")[1])
         p = step / 5.0
         f = 300 + p * 540
-        layers: tuple[tuple, ...] = (("tone", "triangle", f, f * 1.18, 0.055, 0.14 + p * 0.08, 0.0, 0.003),)
+        base = ("tone", "triangle", f, f * 1.18, 0.055, 0.14 + p * 0.08, 0.0, 0.003)
+        if step >= 3:
+            layers: tuple[tuple, ...] = (base, ("noise", 0.045, 0.05 + p * 0.08, 0.0))
+        else:
+            layers = (base,)
     else:
         layers = _RECIPES.get(kind, (("tone", "sine", 580, 880, 0.07, 0.13, 0.0, 0.003),))
 
