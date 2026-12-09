@@ -99,17 +99,18 @@ def assemble(draft: ProgramDraft, source_lines: tuple[int, ...] = ()) -> Assembl
     for index, tile in enumerate(draft.tiles):
         pc = index * WORD_BYTES
         line = source_lines[index] if source_lines else line + len(tile.labels) + 1
-        spec = INSTRUCTION_CATALOG[tile.mnemonic]
+        spec = INSTRUCTION_CATALOG.get(tile.mnemonic)
         errors = [*invalid_labels.get(index, ()), *validate_tile(tile, labels)]
         offset = 0
-        if spec.format in _OFFSET_LIMITS and tile.target in symbols:
+        if spec is not None and spec.format in _OFFSET_LIMITS and tile.target in symbols:
             offset = symbols[tile.target] - pc
             low, high = _OFFSET_LIMITS[spec.format]
             if not low <= offset <= high or offset % WORD_BYTES:
                 errors.append(Diagnostic("E_OFFSET", "El desplazamiento de salto es inválido."))
         diagnostics.extend(replace(item, line=line, tile_index=index, pc=pc) for item in errors)
-        word = None if errors else encode(tile, spec, offset)
-        rows.append(ListingRow(pc, line, _assembly_text(tile, spec), word, tile.labels))
+        word = encode(tile, spec, offset) if spec is not None and not errors else None
+        text = _assembly_text(tile, spec) if spec is not None else str(tile.mnemonic)
+        rows.append(ListingRow(pc, line, text, word, tile.labels))
     return AssemblyListing(tuple(rows), tuple(diagnostics))
 
 

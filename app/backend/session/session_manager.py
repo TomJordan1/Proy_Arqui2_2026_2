@@ -253,6 +253,8 @@ class SessionManager(QObject):
             for _ in range(count):
                 trace = self._append_step()
                 if trace is None:
+                    if self.state != State.ERROR:
+                        self.state = State.FINISHED
                     break
                 steps += 1
                 self._live_phase = self.phase_index = 3

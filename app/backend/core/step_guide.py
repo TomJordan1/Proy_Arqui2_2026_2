@@ -57,7 +57,7 @@ def build_trace(
         index, old, new = change
         wb = f"El banco escribe x{index}: {_dec(old)} → {_dec(new)}."
     elif memory and memory.write:
-        wb = "La escritura de datos queda confirmada. El banco de registros se conserva."
+        wb = f"DMEM[{_hex(memory.address)}]: {_hex(memory.before, 8)} → {_hex(memory.value, 8)}."
     else:
         wb = "El banco de registros se conserva."
     wb_text = f"{wb} PC ← {pc_after}."

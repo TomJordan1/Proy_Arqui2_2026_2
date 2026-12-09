@@ -1,0 +1,740 @@
+"""Ventana principal y flujo de interacción del simulador."""
+from dataclasses import replace
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox,
+    QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+)
+
+from app.backend.contracts import MAX_INSTRUCTIONS, Mnemonic, ProgramDraft, SavedProgram, SessionState, TileNode
+from app.backend.session.session_manager import SessionManager
+from app.frontend.audio.engine import ProceduralAudioEngine
+from app.frontend.datapath.view import DatapathView
+from app.frontend.editor.interaction import HoldButton, TileDragController, WorkspaceCleanController
+from app.frontend.editor.listing import AssemblyView
+from app.frontend.editor.tiles import TileTrack, Toolbox
+from app.frontend.inspector.state_panel import StatePanel
+from app.frontend.overlays.cards import BlockInspectorPopover, FloatingStepGuideCard, Toast
+from app.frontend.styles.theme import STYLESHEET, refresh_style
+from app.paths import resource_path
+
+_PHASE_LABELS = ("1. Búsqueda", "2. Decodif.", "3. Ejecución", "4. Escritura")
+_PACKET_MS = {"Lento": 365, "Normal": 250, "Rápido": 120}
+
+
+def _button(text: str, name: str, tip: str = "") -> QPushButton:
+    button = QPushButton(text, objectName=name)
+    if tip:
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+    return button
+
+
+def _line(host: QWidget, margins: tuple[int, int, int, int], spacing: int = 5) -> QHBoxLayout:
+    row = QHBoxLayout(host)
+    row.setContentsMargins(*margins)
+    row.setSpacing(spacing)
+    return row
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, session: SessionManager, audio: ProceduralAudioEngine) -> None:
+        super().__init__()
+        self.session, self.audio = session, audio
+        self._catalogue = session.catalog()
+        self._saved = {}
+        self._examples = {p.program_id: p for p in session.examples()}
+        self.program_id: str | None = None
+        self._baseline = session.draft
+        self._expanded_diagram = False
+        self._was_maximized = False
+        self._step_mode = False
+        self._last_state = None
+        self._last_visual = None
+        self._last_error = None
+        self._replay_index = 0
+        self.replay_timer = QTimer(self)
+        self.replay_timer.timeout.connect(self._replay_next)
+        self.setWindowTitle("TIKU — Simulador RV32I")
+        self.setMinimumSize(1280, 720)
+        self.resize(1440, 810)
+        self.logo = QIcon(str(resource_path("public/tiku_logo.svg")))
+        self.setWindowIcon(self.logo)
+        self.root = QWidget(objectName="root")
+        self.setCentralWidget(self.root)
+        self.root.installEventFilter(self)
+        self.setStyleSheet(STYLESHEET)
+        shell = QVBoxLayout(self.root)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+        self.toolbar = self._create_toolbar()
+        shell.addWidget(self.toolbar)
+        self.workspace = QWidget()
+        areas = _line(self.workspace, (10, 10, 10, 10), 10)
+        self.library = Toolbox(self._catalogue, self.audio.play)
+        self.library.inserted.connect(self._add_tile)
+        areas.addWidget(self.library, 2)
+        self.builder = self._create_builder()
+        areas.addWidget(self.builder, 4)
+        areas.addWidget(self._create_processor(), 6)
+        shell.addWidget(self.workspace, 1)
+        self.dock = self._create_dock()
+        shell.addWidget(self.dock)
+
+        self.guide = FloatingStepGuideCard(self.root)
+        self.guide.step_requested.connect(self._step)
+        self.guide.back_requested.connect(self._guide_back)
+        self.guide.phase_requested.connect(self._manual_phase)
+        self.guide.dismissed.connect(self._hide_guide)
+        self.popover = BlockInspectorPopover(self.root)
+        self.toast = Toast(self.root)
+        self.toast.undo_requested.connect(self._undo)
+        self.datapath.inspect_requested.connect(self._inspect)
+        self.datapath.panned.connect(self._place_inspector)
+        self.cleaner = WorkspaceCleanController(self.root, self.track, self.clear_all, self.eraser,
+                                               self._erase_tile, self._clear_tiles, self.audio.play,
+                                               self.audio.stop, self._refresh_controls)
+        self.dragger = TileDragController(self.root, self.library, self.track, self._drop_tile,
+                                         self._return_tile, self.audio.play, self._drag_enabled)
+        self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self._esc_shortcut.activated.connect(self._escape)
+        self._undo_shortcut = QShortcut(QKeySequence.StandardKey.Undo, self)
+        self._undo_shortcut.activated.connect(self._undo)
+        self.session.changed.connect(self._render)
+        self._refresh_programs()
+        self._load_record(next(iter(self._examples.values())), prepare=True)
+
+    def _create_toolbar(self) -> QFrame:
+        bar = QFrame(objectName="toolbar")
+        bar.setFixedHeight(48)
+        row = _line(bar, (12, 4, 12, 4), 6)
+        icon = QLabel()
+        icon.setPixmap(self.logo.pixmap(QSize(28, 28)))
+        row.addWidget(icon)
+        brand_host = QWidget()
+        brand_host.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        brand = QVBoxLayout(brand_host)
+        brand.setContentsMargins(0, 0, 0, 0)
+        brand.setSpacing(0)
+        upper = QHBoxLayout()
+        upper.setSpacing(5)
+        upper.addWidget(QLabel("TIKU", objectName="brandName"))
+        upper.addWidget(QLabel("RV32I", objectName="archBadge"), alignment=Qt.AlignmentFlag.AlignVCenter)
+        upper.addStretch()
+        brand.addLayout(upper)
+        brand.addWidget(QLabel("Tiny Instructions, Knowledge Unlocked", objectName="brandSubtitle"))
+        row.addWidget(brand_host)
+        row.addSpacing(9)
+        self.programs = QComboBox(objectName="programSelector")
+        self.programs.setAccessibleName("Programa activo")
+        self.programs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.programs.setMinimumContentsLength(23)
+        self.programs.setMinimumWidth(182)
+        self.programs.setMaximumWidth(275)
+        self.programs.activated.connect(self._choose_program)
+        row.addWidget(self.programs)
+        self.new = _button("Nuevo", "newProgram")
+        self.save = _button("Guardar", "saveProgram")
+        self.import_s = _button("Importar .s", "importProgram", "Importar archivo .s de hasta 64 KiB")
+        self.delete = _button("Eliminar", "deleteProgram")
+        for button, slot in ((self.new, self._new_program), (self.save, self._save_program),
+                             (self.import_s, self._import_file), (self.delete, self._delete_program)):
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        row.addStretch()
+        self.speed = QComboBox(objectName="speed")
+        self.speed.setAccessibleName("Velocidad")
+        self.speed.addItems(("Lento", "Normal", "Rápido"))
+        self.speed.setCurrentText("Normal")
+        row.addWidget(self.speed)
+        self.status = QLabel(objectName="sessionState")
+        row.addWidget(self.status)
+        self.mute = _button("Sonido", "mute", "Activar o silenciar el sonido")
+        self.mute.setCheckable(True)
+        self.mute.setChecked(not self.audio.muted)
+        self.mute.toggled.connect(self._mute)
+        row.addWidget(self.mute)
+        return bar
+
+    def _create_builder(self) -> QFrame:
+        panel = QFrame(objectName="panel")
+        panel.setMinimumWidth(354)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
+        bar = QFrame(objectName="surfaceBar")
+        bar.setProperty("top", True)
+        row = _line(bar, (9, 5, 7, 5), 4)
+        row.addWidget(QLabel("TU PROGRAMA", objectName="panelTitle"))
+        self.count = QLabel("0 / 256", objectName="count")
+        row.addWidget(self.count)
+        row.addStretch()
+        self.undo = _button("↶", "undo", "Deshacer (Ctrl+Z)")
+        self.undo.clicked.connect(self._undo)
+        self.prepare = _button("Preparar", "prepare")
+        self.prepare.clicked.connect(self._prepare)
+        self.show_clean = _button("Limpiar ▾", "showClean", "Mostrar Borrador y Limpiar todo")
+        self.show_clean.setCheckable(True)
+        row.addWidget(self.undo)
+        row.addWidget(self.prepare)
+        row.addWidget(self.show_clean)
+        layout.addWidget(bar)
+        self.clean_bar = QFrame(objectName="surfaceBar")
+        clean_row = _line(self.clean_bar, (7, 3, 7, 3), 4)
+        self.eraser_hint = QLabel("Pulsa o barre sobre las fichas", objectName="eraserHint")
+        clean_row.addWidget(self.eraser_hint, 1)
+        self.eraser = _button("Borrador", "eraser")
+        self.eraser.setCheckable(True)
+        self.clear_all = HoldButton()
+        clean_row.addWidget(self.eraser)
+        clean_row.addWidget(self.clear_all)
+        self.show_clean.toggled.connect(self._toggle_clean)
+        self.clean_bar.hide()
+        layout.addWidget(self.clean_bar)
+        self.track = TileTrack(self._catalogue, self.session.parse_immediate)
+        self.track.edited.connect(self._edit_tile)
+        self.track.reorder.connect(self._reorder_tile)
+        self.track.remove.connect(lambda index: self._erase_tile(index, True))
+        layout.addWidget(self.track, 1)
+        self.listing_title = QLabel("Ensamblador RV32I", objectName="listingTitle")
+        layout.addWidget(self.listing_title)
+        self.listing = AssemblyView()
+        self.listing.setFixedHeight(118)
+        self.listing.clicked.connect(lambda index: self.track.follow(index.row()))
+        layout.addWidget(self.listing)
+        return panel
+
+    def _create_processor(self) -> QFrame:
+        panel = QFrame(objectName="panel")
+        panel.setMinimumWidth(463)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
+        bar = QFrame(objectName="processorBar")
+        bars = QVBoxLayout(bar)
+        bars.setContentsMargins(8, 5, 8, 5)
+        bars.setSpacing(4)
+        stages = QHBoxLayout()
+        stages.setSpacing(4)
+        stages.addWidget(QLabel("●  PROCESADOR RV32I", objectName="lightTitle"))
+        self.phase_buttons = []
+        for index, name in enumerate(_PHASE_LABELS):
+            button = _button(name, f"phase{index}", f"Inspeccionar fase {name[3:]}")
+            button.setStyleSheet("font-size: 11px; padding: 3px 5px;")
+            button.setCheckable(True)
+            button.clicked.connect(lambda checked=False, index=index: self._manual_phase(index))
+            stages.addWidget(button)
+            self.phase_buttons.append(button)
+        stages.addStretch()
+        bars.addLayout(stages)
+        controls = QHBoxLayout()
+        controls.setSpacing(4)
+        self.guide_switch = _button("Guía", "guideSwitch", "Mostrar u ocultar la guía local")
+        self.guide_switch.setCheckable(True)
+        self.guide_switch.setChecked(True)
+        self.guide_switch.toggled.connect(self._refresh_guide)
+        controls.addWidget(self.guide_switch)
+        self.zoom_out = _button("−", "zoomOut", "Alejar diagrama")
+        self.zoom_reset = _button("100%", "zoomReset", "Restablecer zoom al 100 %")
+        self.zoom_in = _button("+", "zoomIn", "Acercar diagrama")
+        self.fullscreen = _button("⤢", "fullscreen", "Ver procesador a pantalla completa (Esc para salir)")
+        self.replay = _button("↻ Reproducir fases", "replay")
+        for button in (self.zoom_out, self.zoom_reset, self.zoom_in, self.fullscreen, self.replay):
+            controls.addWidget(button)
+        controls.addStretch()
+        bars.addLayout(controls)
+        layout.addWidget(bar)
+        self.datapath = DatapathView(self.audio.play)
+        self.datapath.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.datapath.zoom_changed.connect(self._show_zoom)
+        self.zoom_out.clicked.connect(lambda: self.datapath.set_zoom(self.datapath.zoom - 20))
+        self.zoom_in.clicked.connect(lambda: self.datapath.set_zoom(self.datapath.zoom + 20))
+        self.zoom_reset.clicked.connect(lambda: self.datapath.set_zoom(100))
+        self.fullscreen.clicked.connect(self._toggle_fullscreen)
+        self.replay.clicked.connect(self._replay)
+        layout.addWidget(self.datapath)
+        self.state_panel = StatePanel()
+        self.state_panel.expand_changed.connect(self._expand_state)
+        layout.addWidget(self.state_panel, 1)
+        return panel
+
+    def _create_dock(self) -> QFrame:
+        dock = QFrame(objectName="dock")
+        dock.setFixedHeight(56)
+        row = _line(dock, (12, 6, 12, 6), 7)
+        self.reset = _button("↺ Reiniciar", "reset")
+        self.reset.clicked.connect(self._reset)
+        self.run = _button("▶ Ejecutar", "run")
+        self.run.clicked.connect(self._run_toggle)
+        self.step = _button("Paso ›", "step", "Avanzar una fase")
+        self.step.clicked.connect(self._step)
+        for button in (self.reset, self.run, self.step):
+            row.addWidget(button)
+        self.pc_value = QLabel("PC  0x0000", objectName="pcValue")
+        self.pc_value.setAccessibleName("Contador de programa")
+        row.addWidget(self.pc_value)
+        self.explanation = QLabel(objectName="lightQuiet")
+        self.explanation.setWordWrap(True)
+        self.explanation.setMinimumWidth(160)
+        row.addWidget(self.explanation, 1)
+        self.history_back = _button("‹", "historyBack", "Inspeccionar el paso anterior del historial")
+        self.history_back.clicked.connect(lambda: self._history(-1))
+        self.history_next = _button("›", "historyNext", "Inspeccionar el paso siguiente del historial")
+        self.history_next.clicked.connect(lambda: self._history(1))
+        self.history_label = QLabel("Paso 0 / 0", objectName="lightQuiet")
+        row.addWidget(self.history_back)
+        row.addWidget(self.history_label)
+        row.addWidget(self.history_next)
+        return dock
+
+    def _refresh_programs(self) -> None:
+        try:
+            self._saved = {record.program_id: record for record in self.session.list_programs()}
+        except (OSError, ValueError) as error:
+            self._saved = {}
+            self.toast.post(str(error))
+        self.programs.blockSignals(True)
+        self.programs.clear()
+        self.programs.addItem("Sin guardar", "")
+        for heading, records in (("Ejemplos integrados", self._examples), ("Mis programas", self._saved)):
+            self.programs.addItem(heading, None)
+            self.programs.model().item(self.programs.count() - 1).setEnabled(False)
+            for index, record in enumerate(records.values(), 1):
+                prefix = f"Ej. {index} · " if records is self._examples else ""
+                self.programs.addItem(prefix + record.draft.title, record.program_id)
+        self._sync_selector()
+        self.programs.blockSignals(False)
+
+    def _sync_selector(self) -> None:
+        self.programs.setCurrentIndex(max(0, self.programs.findData(self.program_id or "")))
+
+    def _load_record(self, record: SavedProgram, prepare: bool = False) -> None:
+        self._stop_auxiliary()
+        self.program_id = record.program_id or None
+        self._baseline = record.draft
+        self.session.load_draft(record.draft)
+        if prepare:
+            self.session.prepare()
+        self._sync_selector()
+
+    def _may_leave(self) -> bool:
+        if self._baseline == self.session.draft:
+            return True
+        options = QMessageBox.StandardButton
+        answer = QMessageBox.question(self, "Cambios del programa", "¿Guardar los cambios del programa actual?",
+                                      options.Save | options.Discard | options.Cancel, options.Cancel)
+        return answer == options.Discard or (answer == options.Save and self._save_program())
+
+    def _choose_program(self, index: int) -> None:
+        key = self.programs.itemData(index)
+        if (key or None) == self.program_id:
+            return
+        if not self._may_leave():
+            self._sync_selector()
+            return
+        record = self._examples.get(key) or self._saved.get(key) or SavedProgram("", ProgramDraft())
+        self._load_record(record, prepare=key in self._examples)
+
+    def _new_program(self) -> None:
+        if self._may_leave():
+            self._load_record(SavedProgram("", ProgramDraft()))
+
+    def _save_program(self) -> bool:
+        is_saved = self.program_id in self._saved
+        start = self.session.draft.title
+        if self.program_id in self._examples:
+            start += " (copia)"
+        title, ok = QInputDialog.getText(self, "Guardar programa", "Nombre en Mis programas", text=start)
+        if not ok:
+            return False
+        try:
+            record = self.session.save_program(title, self.program_id if is_saved else None)
+        except (OSError, ValueError) as error:
+            self.toast.post(str(error))
+            return False
+        self.program_id = record.program_id
+        self._baseline = record.draft
+        self._refresh_programs()
+        self._render()
+        self.audio.play("save")
+        self.toast.post("Guardado en Mis programas.")
+        return True
+
+    def _import_file(self) -> None:
+        if self._may_leave():
+            path, _ = QFileDialog.getOpenFileName(self, "Importar ensamblador RV32I", "",
+                                                 "Ensamblador RISC-V (*.s)")
+            if path:
+                self.import_path(Path(path))
+
+    def import_path(self, path: Path) -> bool:
+        result = self.session.import_program(path)
+        if result.draft is None:
+            first = result.diagnostics[0]
+            context = f"Línea {first.line}. " if first.line is not None else ""
+            self.toast.post(context + first.message)
+            self.audio.play("err")
+            return False
+        self._load_record(SavedProgram("", result.draft))
+        self._baseline = ProgramDraft()
+        self.toast.post("Archivo importado como fichas.")
+        return True
+
+    def _delete_program(self) -> None:
+        if self.program_id not in self._saved:
+            return
+        title = self._saved[self.program_id].draft.title
+        if QMessageBox.question(self, "Eliminar programa", f"¿Eliminar «{title}» de Mis programas?") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.session.delete_program(self.program_id)
+        except (OSError, ValueError) as error:
+            self.toast.post(str(error))
+            return
+        self._load_record(SavedProgram("", ProgramDraft()))
+        self._refresh_programs()
+        self.toast.post("Programa eliminado.")
+
+    def _set_tiles(self, tiles: tuple[TileNode, ...], undo: bool = False) -> None:
+        if tiles == self.session.draft.tiles:
+            return
+        self._hide_guide()
+        self.replay_timer.stop()
+        self.session.set_draft(replace(self.session.draft, tiles=tiles), record_undo=undo)
+
+    def _drag_enabled(self) -> bool:
+        return self.session.state != SessionState.RUNNING and not self.cleaner.busy and not self.cleaner.eraser
+
+    def _drop_tile(self, mnemonic: Mnemonic, origin: int | None, slot: int) -> int | None:
+        tiles = list(self.session.draft.tiles)
+        if origin is None:
+            if len(tiles) >= MAX_INSTRUCTIONS:
+                self.toast.post("El programa ya tiene 256 instrucciones.")
+                return None
+            label = next((t.labels[0] for t in tiles if t.labels), "")
+            tile = self.session.new_tile(mnemonic, label if mnemonic in (Mnemonic.BEQ, Mnemonic.BNE, Mnemonic.JAL) else "")
+        else:
+            tile = tiles.pop(origin)
+            slot -= int(slot > origin)
+        slot = min(len(tiles), max(0, slot))
+        tiles.insert(slot, tile)
+        self._set_tiles(tuple(tiles))
+        self.track.follow(slot)
+        return slot
+
+    def _add_tile(self, mnemonic: Mnemonic) -> None:
+        self.audio.unlock()
+        self.cleaner.set_eraser_mode(False)
+        if self._drag_enabled() and self._drop_tile(mnemonic, None, len(self.track.rows)) is not None:
+            self.audio.play("snap")
+
+    def _edit_tile(self, index: int, tile: TileNode) -> None:
+        tiles = list(self.session.draft.tiles)
+        tiles[index] = tile
+        self.audio.play("param")
+        self._set_tiles(tuple(tiles))
+
+    def _reorder_tile(self, index: int, delta: int) -> None:
+        if self._drag_enabled() and 0 <= index + delta < len(self.track.tiles):
+            slot = index - 1 if delta < 0 else index + 2
+            new_index = self._drop_tile(self.track.tiles[index].mnemonic, index, slot)
+            self.track.rows[new_index].grip.setFocus()
+
+    def _erase_tile(self, index: int, record: bool) -> None:
+        tiles = self.session.draft.tiles
+        if 0 <= index < len(tiles) and self.session.state != SessionState.RUNNING:
+            self._set_tiles(tiles[:index] + tiles[index + 1:], undo=record)
+            if record:
+                self.toast.post("Ficha eliminada.", undo=True)
+
+    def _return_tile(self, index: int) -> None:
+        self._erase_tile(index, True)
+        self.toast.post("Ficha devuelta a la caja.", undo=True)
+
+    def _clear_tiles(self) -> None:
+        self._set_tiles((), undo=True)
+        self.toast.post("Todas las fichas eliminadas.", undo=True)
+
+    def _undo(self) -> None:
+        if self.session.state == SessionState.RUNNING or self.cleaner.busy:
+            return
+        self._stop_auxiliary()
+        if self.session.undo_draft() is not None:
+            self.audio.play("undo")
+            self.toast.post("Programa restaurado.")
+
+    def _toggle_clean(self, show: bool) -> None:
+        self.clean_bar.setVisible(show)
+        if not show:
+            self.cleaner.set_eraser_mode(False)
+            self.cleaner.cancel_hold()
+
+    def _stop_auxiliary(self) -> None:
+        self.replay_timer.stop()
+        self._hide_guide()
+        self.popover.dismiss()
+        self.dragger.cancel()
+        self.cleaner.cancel_hold()
+        self.cleaner.set_eraser_mode(False)
+
+    def _prepare(self) -> None:
+        self._stop_auxiliary()
+        self.audio.play("uiClick")
+        self.session.prepare()
+
+    def _step(self) -> None:
+        self.audio.unlock()
+        self.replay_timer.stop()
+        self.dragger.cancel()
+        self.cleaner.cancel_hold()
+        self.cleaner.set_eraser_mode(False)
+        self._step_mode = True
+        self.session.step_phase()
+
+    def _run_toggle(self) -> None:
+        self.audio.unlock()
+        if self.session.state == SessionState.RUNNING:
+            self.audio.play("pause")
+            self.session.pause()
+        else:
+            self._stop_auxiliary()
+            self.audio.play("runStart")
+            self.session.start_run(self.speed.currentText())
+
+    def _reset(self) -> None:
+        self._stop_auxiliary()
+        self.audio.play("reset")
+        self.session.reset()
+
+    def _manual_phase(self, index: int) -> None:
+        self.replay_timer.stop()
+        self.session.show_phase(index)
+
+    def _replay(self) -> None:
+        if self.session.current_trace is not None:
+            if self.replay_timer.isActive():
+                self.replay_timer.stop()
+                return
+            self._replay_index = 0
+            self._replay_next()
+            self.replay_timer.start(_PACKET_MS[self.speed.currentText()] * 2 + 50)
+
+    def _replay_next(self) -> None:
+        same = self.session.phase_index == self._replay_index
+        self.session.show_phase(self._replay_index)
+        if same:
+            self.datapath.replay_current(_PACKET_MS[self.speed.currentText()])
+        self._replay_index += 1
+        if self._replay_index == 4:
+            self.replay_timer.stop()
+
+    def _guide_back(self) -> None:
+        if self.session.phase_index > 0:
+            self._manual_phase(self.session.phase_index - 1)
+        else:
+            self._history(-1)
+
+    def _history(self, delta: int) -> None:
+        self.replay_timer.stop()
+        self.session.navigate_history(delta)
+
+    def _mute(self, enabled: bool) -> None:
+        self.audio.set_muted(not enabled)
+        self.mute.setText("Sonido" if enabled else "Silencio")
+
+    def _hide_guide(self) -> None:
+        self._step_mode = False
+        self.guide.hide()
+
+    def _refresh_guide(self) -> None:
+        trace, phase = self.session.current_trace, self.session.phase_index
+        should_show = self._step_mode and self.guide_switch.isChecked() and trace and phase >= 0
+        if should_show:
+            was_visible = self.guide.isVisible()
+            self.guide.render_state(trace, phase)
+            self.guide.show()
+            if not was_visible:
+                self.audio.play("cardPop")
+                self.guide.raise_()
+        else:
+            self.guide.hide()
+
+    def _inspect(self, key: str, anchor: QPoint) -> None:
+        self.popover.show_for(key, *self.datapath.details(key), anchor)
+        self.audio.play("uiClick")
+
+    def _place_inspector(self) -> None:
+        if self.popover.key and self.popover.isVisible():
+            self.popover.place(self.datapath.anchor(self.popover.key))
+
+    def _show_zoom(self, percent: int) -> None:
+        self.zoom_reset.setText(f"{percent}%")
+        self.zoom_out.setEnabled(percent > 100)
+        self.zoom_in.setEnabled(percent < 260)
+
+    def _expand_state(self, active: bool) -> None:
+        self.datapath.setVisible(not active)
+        self.popover.dismiss()
+        if not active:
+            self._fit_height()
+
+    def _toggle_fullscreen(self) -> None:
+        self._expanded_diagram = not self._expanded_diagram
+        self.popover.dismiss()
+        self._hide_guide()
+        self.state_panel.expand.setChecked(False)
+        self.state_panel.setVisible(not self._expanded_diagram)
+        self.library.setVisible(not self._expanded_diagram)
+        self.builder.setVisible(not self._expanded_diagram)
+        self.toolbar.setVisible(not self._expanded_diagram)
+        self.dock.setVisible(not self._expanded_diagram)
+        if self._expanded_diagram:
+            self.fullscreen.setText("Restaurar")
+            self._was_maximized = self.isMaximized()
+            self.datapath.setMaximumHeight(16777215)
+            self.datapath.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            self.showFullScreen()
+        else:
+            self.fullscreen.setText("⤢")
+            self.datapath.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            if self._was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+        QTimer.singleShot(0, self, self._fit_height)
+
+    def _fit_height(self) -> None:
+        if not self._expanded_diagram:
+            ideal = round(self.datapath.width() * 356 / 960) + 12
+            self.datapath.setFixedHeight(max(178, min(ideal, self.workspace.height() - 230)))
+
+    def _escape(self) -> None:
+        if self._expanded_diagram:
+            self._toggle_fullscreen()
+        elif self.dragger.cancel():
+            return
+        elif self.cleaner.eraser:
+            self.cleaner.set_eraser_mode(False)
+        elif self.popover.isVisible():
+            self.popover.dismiss()
+        elif self.guide.isVisible():
+            self._hide_guide()
+        elif self.show_clean.isChecked():
+            self.show_clean.setChecked(False)
+
+    def _refresh_controls(self) -> None:
+        running = self.session.state == SessionState.RUNNING
+        locked = running or self.cleaner.busy
+        for widget in (self.programs, self.new, self.save, self.import_s, self.delete, self.prepare,
+                       self.show_clean, self.track, self.library):
+            widget.setEnabled(not locked)
+        self.delete.setVisible(self.program_id in self._saved)
+        self.eraser_hint.setText("Pulsa o barre sobre las fichas" if self.cleaner.eraser else "Mantén para limpiar todo")
+        self.clear_all.setEnabled(not locked and bool(self.track.rows))
+        self.undo.setEnabled(not locked and self.session.can_undo)
+        self.step.setEnabled(self.session.can_step and not self.cleaner.busy)
+        self.speed.setEnabled(not running)
+        self.reset.setEnabled(not self.cleaner.busy)
+        self.run.setEnabled(not self.cleaner.busy)
+        self.history_back.setEnabled(not running and self.session.can_back)
+        self.history_next.setEnabled(not running and self.session.can_forward)
+        trace_available = self.session.current_trace is not None
+        self.replay.setEnabled(not running and trace_available)
+        for button in self.phase_buttons:
+            button.setEnabled(not running and trace_available)
+
+    def _render(self) -> None:
+        state = self.session.state
+        trace = self.session.current_trace
+        phase = self.session.phase_index
+        pc = self.session.visual_pc()
+        executing = state == SessionState.RUNNING
+        if state != self._last_state:
+            self.status.setText(state.value)
+            self.status.setProperty("state", state.name)
+            refresh_style(self.status)
+            self.run.setText("Ⅱ Pausar" if executing else "▶ Ejecutar")
+            self.run.setProperty("running", executing)
+            refresh_style(self.run)
+            if state == SessionState.FINISHED:
+                self.audio.play("done")
+            self._last_state = state
+
+        self.count.setText(f"{len(self.session.draft.tiles)} / 256")
+        self.track.set_tiles(self.session.draft.tiles)
+        diagnostic = self.session.diagnostic
+        if diagnostic is None and self.session.draft.tiles and self.session.listing.diagnostics:
+            diagnostic = self.session.listing.diagnostics[0]
+        fault = diagnostic.pc if diagnostic else None
+        executed = trace.pc_before if trace else None
+        self.track.mark(pc, executed, fault)
+        follow = not executing or self.speed.currentText() != "Rápido"
+        self.listing.render_state(self.session.listing, pc, executed, fault, follow)
+        self.listing_title.setText("Ensamblador RV32I" if not diagnostic or diagnostic.code == "E_EMPTY"
+                                   else f"Ensamblador RV32I   ·   {diagnostic.code}")
+        self.listing_title.setToolTip(diagnostic.message if diagnostic else "")
+        self.pc_value.setText(f"PC  0x{pc:04X}")
+        self.pc_value.setToolTip(f"Origen 0x{trace.pc_before:04X} → destino 0x{trace.pc_after:04X}" if trace else "")
+        written = phase == 3
+        if self.pc_value.property("written") != written:
+            self.pc_value.setProperty("written", written)
+            refresh_style(self.pc_value)
+
+        if diagnostic:
+            message = diagnostic.message
+            if diagnostic.line is not None:
+                message = f"Línea {diagnostic.line}. {message}"
+            if state == SessionState.ERROR and diagnostic != self._last_error:
+                self.audio.play("err")
+                self.toast.post(message)
+        elif self.session.limit_reached:
+            message = "Pausa tras 10 000 instrucciones. Pulsa Ejecutar para continuar."
+        elif trace and phase >= 0:
+            message = trace.phases[phase].explanation_es
+        elif state == SessionState.READY:
+            message = "Programa preparado. Usa Paso para recorrer el ciclo de instrucción."
+        else:
+            message = "Añade fichas desde la biblioteca o carga un programa."
+        self._last_error = self.session.diagnostic
+        self.explanation.setText(message)
+        self.explanation.setToolTip(message)
+        for index, button in enumerate(self.phase_buttons):
+            button.setChecked(index == phase)
+        step, total = self.session.history_position
+        self.history_label.setText(f"Paso {step} / {total}")
+        if follow and (pc, executed) != self._last_visual:
+            self.track.follow((pc if pc // 4 < len(self.track.rows) else executed or pc) // 4)
+        self._last_visual = (pc, executed)
+        self.datapath.render_state(trace, phase, pc, _PACKET_MS[self.speed.currentText()] if follow else 0)
+        self.state_panel.render_state(self.session.visible_snapshot, trace, follow)
+        self._refresh_guide()
+        if self.popover.key:
+            key = self.popover.key
+            self.popover.show_for(key, *self.datapath.details(key), self.datapath.anchor(key))
+        self._refresh_controls()
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.root and event.type() == QEvent.Type.Resize and hasattr(self, "guide"):
+            QTimer.singleShot(0, self, self._fit_height)
+            self.guide.place()
+            self.toast.place()
+            self._place_inspector()
+        return False
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._show_zoom(self.datapath.zoom)
+        QTimer.singleShot(0, self, self._fit_height)
+
+    def closeEvent(self, event) -> None:
+        if self._may_leave():
+            self._stop_auxiliary()
+            self.session.pause()
+            self.datapath.animator.stop()
+            self.audio.stop()
+            event.accept()
+        else:
+            event.ignore()
