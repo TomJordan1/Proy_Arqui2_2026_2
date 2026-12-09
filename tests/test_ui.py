@@ -62,6 +62,10 @@ def test_phase_pc_guide_and_read_only_listing(window):
     _move(window.guide, QPoint(89, -62))
     QTest.mouseRelease(window.guide, LEFT, pos=QPoint(9, 9))
     assert window.guide.pos() != before
+    origin = window.guide.pos()
+    window.guide.setFocus()
+    QTest.keyClick(window.guide, Qt.Key.Key_Right)
+    assert window.guide.pos().x() == origin.x() + 18
     click(window.phase_buttons[0])
     assert window.datapath.pc == 0 and window.session.snapshot.pc == 4
     click(window.guide_switch)
@@ -93,6 +97,9 @@ def test_datapath_inspectors_zoom_pan_and_panel(window):
     for _ in range(10):
         click(window.zoom_in)
     assert view.zoom == 260 and window.zoom_reset.text() == "260%"
+    center_with_keyboard = view.center
+    QTest.keyClick(view, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier)
+    assert view.center.x() > center_with_keyboard.x()
     center_before = view.center
     position = view.viewport().rect().center()
     QTest.mousePress(view.viewport(), LEFT, pos=position)

@@ -12,6 +12,7 @@ htmlcov/
 # Empaquetado e intermediarios
 /build/
 /dist/
+/docs/entrega_local/
 *.exe
 *.spec
 *.log

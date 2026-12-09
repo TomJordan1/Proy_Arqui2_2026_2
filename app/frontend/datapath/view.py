@@ -77,7 +77,8 @@ class DatapathView(QGraphicsView):
         super().__init__(parent)
         self.setObjectName("datapath")
         self.setAccessibleName("Camino de datos RV32I")
-        self.setAccessibleDescription("Usa flechas para seleccionar un bloque o señal y Enter para abrir el inspector.")
+        self.setAccessibleDescription("Usa flechas para seleccionar un bloque o señal y Enter para abrir el inspector. "
+                                      "Mantén Ctrl con las flechas para desplazar el plano ampliado.")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -367,13 +368,21 @@ class DatapathView(QGraphicsView):
 
     def keyPressEvent(self, event) -> None:
         keys = (*[key.value for key in NODES], *_LEDS)
-        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+        directions = {
+            Qt.Key.Key_Left: QPointF(-56, 0), Qt.Key.Key_Right: QPointF(56, 0),
+            Qt.Key.Key_Up: QPointF(0, -36), Qt.Key.Key_Down: QPointF(0, 36),
+        }
+        if event.key() in directions and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            if self.zoom > 100:
+                self._set_center(self.center + directions[event.key()])
+                self.panned.emit()
+            event.accept()
+        elif event.key() in directions:
             delta = -1 if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Up) else 1
             current = keys.index(self.selected) if self.selected in keys else (-1 if delta > 0 else 0)
             self._select(keys[(current + delta) % len(keys)])
-            self.ensureVisible(QRectF(self.mapToScene(self.viewport().mapFromGlobal(self.anchor(self.selected))),
-                                      QPointF(self.mapToScene(self.viewport().mapFromGlobal(self.anchor(self.selected))))),
-                               30, 30)
+            point = self.mapToScene(self.viewport().mapFromGlobal(self.anchor(self.selected)))
+            self.ensureVisible(QRectF(point, point), 30, 30)
             event.accept()
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             if self.selected is None:

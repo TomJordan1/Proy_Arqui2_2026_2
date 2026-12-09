@@ -15,6 +15,8 @@ class FloatingStepGuideCard(QFrame):
     def __init__(self, parent) -> None:
         super().__init__(parent, objectName="overlay")
         self.setAccessibleName("Guía paso a paso")
+        self.setAccessibleDescription("Con el marco enfocado, mueve la tarjeta con las flechas.")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedSize(500, 92)
         self.hide()
         self.positioned = False
@@ -103,6 +105,18 @@ class FloatingStepGuideCard(QFrame):
         self._drag_offset = None
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         event.accept()
+
+    def keyPressEvent(self, event) -> None:
+        movement = {
+            Qt.Key.Key_Left: QPoint(-18, 0), Qt.Key.Key_Right: QPoint(18, 0),
+            Qt.Key.Key_Up: QPoint(0, -18), Qt.Key.Key_Down: QPoint(0, 18),
+        }.get(event.key())
+        if movement is None:
+            super().keyPressEvent(event)
+        else:
+            self.positioned = True
+            self._move_clamped(self.pos() + movement)
+            event.accept()
 
 
 class BlockInspectorPopover(QFrame):

@@ -218,7 +218,7 @@ QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
                     control.setAccessibleName("Etiqueta de destino")
                 else:
                     control.addItems(_REGISTERS)
-                    control.setFixedWidth(45)
+                    control.setFixedWidth(52)
                     control.setAccessibleName(_ROLE_LABELS[role.value])
                 control.currentIndexChanged.connect(lambda value, role=role: self._choose(role, value))
             self._controls[role] = control

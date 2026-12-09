@@ -100,6 +100,7 @@ QScrollBar::handle:horizontal { background: #A3B6CD; border-radius: 3px; min-wid
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 QFrame#overlay { background: #0D1526; border: 1px solid #526883; border-radius: 12px; }
+QFrame#overlay:focus { border: 2px solid #FBBF24; }
 QFrame#overlay QLabel { background: transparent; color: #E2E8F0; font-size: 11px; }
 QFrame#overlay QLabel#overlayTitle { color: #BAE6FD; font-weight: 800; }
 QFrame#overlay QLabel#overlayTip { color: #ACBCD0; font-size: 10px; }
