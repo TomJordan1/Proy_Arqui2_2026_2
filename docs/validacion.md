@@ -23,6 +23,20 @@ SHA-256 de `dist/TIKU.exe`
 718f25128e4b6569ba9ea35e66559a429cb4b0af22447847caecfab93e2ea517
 ~~~
 
+## Instalación y compilación desde el ZIP de GitHub
+
+Se verificó el flujo de Windows desde un archivo de GitHub extraído sin entorno virtual ni ejecutable. Los 86 archivos del ZIP de la prueba coincidieron byte por byte con los del ZIP de main en b207a37.
+
+| Comprobación | Resultado |
+| --- | --- |
+| Intérprete y terminal | Distribución oficial de CPython 3.12.10 de 64 bits y Windows PowerShell 5.1. |
+| Instalar | El script creó .venv, descargó los paquetes de PyPI y pip check confirmó la instalación. PySide6 y Shiboken6 6.12.1, PyInstaller 6.22.3, pyinstaller-hooks-contrib 2026.11 y pytest 9.2.0. |
+| Probar | 109 pruebas aprobadas en 19,24 s con la plataforma nativa de Qt. |
+| Compilar | El script generó dist/TIKU.exe, de 54 947 970 bytes. El paquete incluye qwindows.dll, qschannelbackend.dll y los complementos multimedia de Windows y FFmpeg de Qt. |
+| Abrir el EXE | Arrancó con el PATH limitado a Windows. La suma terminó en Paso 3 / 3 con x3 = 12 y PC = 0x000C. |
+
+La prueba se hizo en Windows 11, con una extracción y un entorno virtual nuevos. Los comandos y las indicaciones para principiantes están en la [guía de instalación y uso](Guia_de_Uso_TIKU.pdf).
+
 ## Tutor IA con transporte simulado
 
 | Requisito o regla | Prueba local |
