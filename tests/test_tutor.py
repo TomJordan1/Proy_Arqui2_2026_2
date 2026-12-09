@@ -177,7 +177,7 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     client.respond(answer("En el paso 1, x1 recibió 7 y la fase ID conserva el PC en 0x0000."))
     assert observed == [DETAIL, DETAIL]
     assert tutor.transcript[-1].source == "DeepSeek"
-    assert "captura del paso 1" in tutor.transcript[-2].text
+    assert "paso 1, versión 1" in tutor.transcript[-2].text
     assert session.snapshot.step == 3
 
 
@@ -296,3 +296,20 @@ def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):
 def test_unverifiable_exercise_is_rejected(raw):
     with pytest.raises(ProtocolError):
         ResponseParser.exercise(raw)
+
+
+def test_step_simulator_tool_advances_session_and_updates_turn_view(tutor_fixture):
+    tutor, session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    assert session.snapshot.step == 0 and session.phase_index == -1
+
+    assert tutor.ask("Avanza una fase paso a paso")
+    client.respond(tool_calls(call_tool("step_simulator", {"mode": "phase", "steps": 1})))
+    assert session.snapshot.step == 1 and session.phase_index == 0
+    client.respond(answer("Avancé a la fase IF de la primera instrucción."))
+    assert not any("corresponde al paso" in msg.text for msg in tutor.transcript)
+
+    assert tutor.ask("Completa la instrucción actual")
+    client.respond(tool_calls(call_tool("step_simulator", {"mode": "instruction", "steps": 1})))
+    assert session.phase_index == 3 and session.snapshot.registers[1] == 7
+    client.respond(answer("Listo, ya se completó WB y x1 vale 7."))

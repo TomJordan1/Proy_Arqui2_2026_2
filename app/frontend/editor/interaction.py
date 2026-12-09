@@ -5,7 +5,8 @@ from math import cos, pi, sin
 from random import Random
 
 from PySide6.QtCore import (
-    QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QTimer, QVariantAnimation,
+    QEasingCurve, QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QTimer,
+    QVariantAnimation,
 )
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
@@ -51,6 +52,7 @@ class ParticleOverlay(QWidget):
         self._particles: list[_Particle] = []
         self._rings: list[_RingPulse] = []
         self._last_dirty = QRect()
+        self._elapsed = QElapsedTimer()
         self._timer = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
         self._timer.timeout.connect(self._tick)
         self.hide()
@@ -87,6 +89,7 @@ class ParticleOverlay(QWidget):
             self.show()
         self.raise_()
         if not self._timer.isActive():
+            self._elapsed.start()
             self._timer.start()
 
     def _dirty_bounds(self) -> QRect:
@@ -98,7 +101,7 @@ class ParticleOverlay(QWidget):
         return dirty
 
     def _tick(self) -> None:
-        dt = 16.0
+        dt = min(64.0, max(1.0, float(self._elapsed.restart())))
         alive_p = []
         for p in self._particles:
             p.elapsed += dt
@@ -362,6 +365,15 @@ class DragSource:
     width: int
 
 
+class _AppDragFilter(QObject):
+    def __init__(self, owner: "TileDragController") -> None:
+        super().__init__(owner)
+        self._owner = owner
+
+    def eventFilter(self, watched, event) -> bool:
+        return self._owner._handle_app_event(watched, event)
+
+
 class TileDragController(QObject):
     def __init__(
         self, root: QWidget, library: Toolbox, track: TileTrack,
@@ -384,11 +396,31 @@ class TileDragController(QObject):
         self.velocity = QPointF()
         self._slot: int | None = None
         self._returns = False
-        QApplication.instance().installEventFilter(self)
+        self._app_filter = _AppDragFilter(self)
+        self._app_filter_installed = False
+        for button in self.library.buttons.values():
+            button.installEventFilter(self)
+        for row in self.track.rows:
+            self._watch_row(row)
+        self.track.row_created.connect(self._watch_row)
+
+    def _watch_row(self, row) -> None:
+        row.body.installEventFilter(self)
+        row.mnemonic_label.installEventFilter(self)
+        row.grip.installEventFilter(self)
+
+    def _set_app_filter(self, active: bool) -> None:
+        if active != self._app_filter_installed:
+            app = QApplication.instance()
+            if app is not None:
+                if active:
+                    app.installEventFilter(self._app_filter)
+                else:
+                    app.removeEventFilter(self._app_filter)
+            self._app_filter_installed = active
 
     def eventFilter(self, watched, event) -> bool:
-        kind = event.type()
-        if kind == QEvent.Type.MouseButtonPress and isinstance(watched, QWidget) and self.enabled():
+        if event.type() == QEvent.Type.MouseButtonPress and self.candidate is None and isinstance(watched, QWidget) and self.enabled():
             if event.button() == Qt.MouseButton.LeftButton:
                 if not self.root.isAncestorOf(watched):
                     return False
@@ -399,7 +431,12 @@ class TileDragController(QObject):
                     width = watched.width() if index is None else self.track.rows[index].body.width()
                     self.candidate = DragSource(mnemonic, index, event.globalPosition().toPoint(), max(120, width))
                     self.origin_button = watched if isinstance(watched, QPushButton) else None
-        elif kind == QEvent.Type.MouseMove and self.candidate is not None:
+                    self._set_app_filter(True)
+        return False
+
+    def _handle_app_event(self, watched, event) -> bool:
+        kind = event.type()
+        if kind == QEvent.Type.MouseMove and self.candidate is not None:
             point = event.globalPosition().toPoint()
             if self.ghost is None and (self.candidate.press - point).manhattanLength() >= 5:
                 self._start(point)
@@ -413,6 +450,7 @@ class TileDragController(QObject):
                     self._release(event.globalPosition().toPoint())
                     return True
                 self.candidate, self.origin_button = None, None
+                self._set_app_filter(False)
         elif kind == QEvent.Type.WindowDeactivate and watched is self.root.window():
             self.cancel()
         return False
@@ -507,6 +545,7 @@ class TileDragController(QObject):
             _fall(ghost, start)
 
     def _reset(self) -> None:
+        self._set_app_filter(False)
         self.timer.stop()
         if self.origin_button is not None:
             self.origin_button.setDown(False)
@@ -595,7 +634,7 @@ class WorkspaceCleanController(QObject):
         hold.pressed.connect(self._charge)
         hold.released.connect(self.cancel_hold)
         toggle.toggled.connect(self.set_eraser_mode)
-        QApplication.instance().installEventFilter(self)
+        self._filter_installed = False
 
     def _on_charge(self, value: float) -> None:
         progress = float(value)
@@ -609,6 +648,14 @@ class WorkspaceCleanController(QObject):
         self.eraser = active and not self.busy
         self.erasing = False
         self.last_y = None
+        if self.eraser != self._filter_installed:
+            app = QApplication.instance()
+            if app is not None:
+                if self.eraser:
+                    app.installEventFilter(self)
+                else:
+                    app.removeEventFilter(self)
+            self._filter_installed = self.eraser
         if self.toggle.isChecked() != self.eraser:
             self.toggle.setChecked(self.eraser)
         self.toggle.setText("Salir (Esc)" if self.eraser else "Borrador")

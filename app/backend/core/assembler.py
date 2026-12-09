@@ -1,13 +1,13 @@
 """Importa fichas y resuelve símbolos en dos pasadas."""
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from app.backend.contracts import (
     AssemblyListing, Diagnostic, Format, InstructionSpec, ListingRow, MAX_INSTRUCTIONS,
     MAX_SOURCE_BYTES, Mnemonic, Operand, ParseResult, ProgramDraft, TileNode, WORD_BYTES,
 )
 from app.backend.core.catalog import INSTRUCTION_CATALOG, default_tile
-from app.backend.core.encoding import encode
+from app.backend.core.encoding import DecodedInstruction, decode, encode
 
 _LABEL = re.compile(r"[A-Za-z_][A-Za-z_0-9.]*")
 _REGISTER = re.compile(r"x([0-9]{1,2})", re.IGNORECASE)
@@ -17,10 +17,23 @@ _REGISTER_ROLES = (Operand.RD, Operand.RS1, Operand.RS2)
 _OFFSET_LIMITS = {Format.B: (-4096, 4094), Format.J: (-1048576, 1048574)}
 
 
+def _try_decode(word: int | None) -> DecodedInstruction | ValueError | None:
+    if word is None:
+        return None
+    try:
+        return decode(word)
+    except ValueError as error:
+        return error
+
+
 @dataclass(frozen=True, slots=True)
 class Program:
     version: int
     rows: tuple[ListingRow, ...]
+    decoded: tuple[DecodedInstruction | ValueError | None, ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "decoded", tuple(_try_decode(row.word) for row in self.rows))
 
     @property
     def end_pc(self) -> int:

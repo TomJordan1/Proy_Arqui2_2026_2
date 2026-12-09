@@ -376,3 +376,25 @@ class SimulationFacade:
     @staticmethod
     def validate_draft(draft: ProgramDraft) -> AssemblyListing:
         return assembler.assemble(draft)
+
+    def step_simulator(self, mode: str = "phase", count: int = 1) -> SimulationView:
+        """Avanza el simulador de forma controlada por fase o por instrucción."""
+        if self._session.state == State.RUNNING:
+            return self.capture()
+        steps = max(1, min(4, int(count)))
+        if mode == "instruction":
+            for _ in range(steps):
+                if self._session.state == State.FINISHED:
+                    break
+                for _phase in range(4):
+                    if self._session.state in (State.FINISHED, State.ERROR):
+                        break
+                    self._session.step_phase()
+                    if self._session.phase_index == 3 and self._session.snapshot.step > 0:
+                        break
+        else:
+            for _ in range(steps):
+                if self._session.state in (State.FINISHED, State.ERROR):
+                    break
+                self._session.step_phase()
+        return self.capture()

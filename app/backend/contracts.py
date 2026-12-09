@@ -1,6 +1,8 @@
 """Valores compartidos por el motor, la sesión y la interfaz."""
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Literal, Mapping
 
 WORD_BYTES = 4
@@ -197,6 +199,10 @@ class CpuSnapshot:
     used_registers: frozenset[int] = frozenset({0})
 
 
+_EMPTY_NOTES: Mapping[BlockId, str] = MappingProxyType({})
+_DetailsTuple = tuple[tuple[PhaseTrace, ...], tuple[PhaseGuideEntry, ...], Mapping[BlockId, str]]
+
+
 @dataclass(frozen=True, slots=True)
 class StepTrace:
     pc_before: int
@@ -205,9 +211,6 @@ class StepTrace:
     signals: ControlSignals
     reg_change: tuple[int, int, int] | None
     mem_access: MemoryAccess | None
-    phases: tuple[PhaseTrace, ...]
-    guide: tuple[PhaseGuideEntry, ...]
-    component_notes: Mapping[BlockId, str]
     snapshot: CpuSnapshot
     alu_operation: str
     alu_inputs: tuple[int, ...]
@@ -215,6 +218,36 @@ class StepTrace:
     branch_target: int | None = None
     branch_taken: bool | None = None
     x0_discarded: bool = False
+    _phases: tuple[PhaseTrace, ...] | None = field(default=None, repr=False, compare=False)
+    _guide: tuple[PhaseGuideEntry, ...] | None = field(default=None, repr=False, compare=False)
+    _component_notes: Mapping[BlockId, str] | None = field(default=None, repr=False, compare=False)
+    _details_factory: Callable[[], _DetailsTuple] | None = field(default=None, repr=False, compare=False)
+
+    def _ensure_details(self) -> None:
+        if self._phases is None:
+            if self._details_factory is not None:
+                phases, guide, notes = self._details_factory()
+                object.__setattr__(self, "_details_factory", None)
+            else:
+                phases, guide, notes = (), (), _EMPTY_NOTES
+            object.__setattr__(self, "_phases", phases)
+            object.__setattr__(self, "_guide", guide)
+            object.__setattr__(self, "_component_notes", notes)
+
+    @property
+    def phases(self) -> tuple[PhaseTrace, ...]:
+        self._ensure_details()
+        return self._phases  # type: ignore[return-value]
+
+    @property
+    def guide(self) -> tuple[PhaseGuideEntry, ...]:
+        self._ensure_details()
+        return self._guide  # type: ignore[return-value]
+
+    @property
+    def component_notes(self) -> Mapping[BlockId, str]:
+        self._ensure_details()
+        return self._component_notes  # type: ignore[return-value]
 
 
 @dataclass(frozen=True, slots=True)

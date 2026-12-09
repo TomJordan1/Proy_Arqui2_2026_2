@@ -3,7 +3,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import replace
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, QStringListModel, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
@@ -15,6 +15,47 @@ from app.frontend.styles.theme import FAMILY_COLORS, refresh_style
 
 _REGISTERS = tuple(f"x{i}" for i in range(32))
 _ROLE_LABELS = {"rd": "Registro destino (rd)", "rs1": "Registro fuente (rs1)", "rs2": "Registro fuente (rs2)"}
+_REG_MODEL: QStringListModel | None = None
+_MARKER_COLORS = {
+    "next": (QColor("#FCD34D"), QColor("#F59E0B"), 3.0),
+    "executed": (QColor("#6EE7B7"), QColor("#10B981"), 2.0),
+    "fault": (QColor("#FDA4AF"), QColor("#E11D48"), 2.0),
+}
+
+
+def _register_model() -> QStringListModel:
+    global _REG_MODEL
+    if _REG_MODEL is None:
+        _REG_MODEL = QStringListModel(list(_REGISTERS))
+    return _REG_MODEL
+
+
+class TileBody(QFrame):
+    def __init__(self, object_name: str = "tileBody") -> None:
+        super().__init__(objectName=object_name)
+        self._marker = ""
+
+    def set_marker(self, state: str) -> None:
+        if state != self._marker:
+            self._marker = state
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        spec = _MARKER_COLORS.get(self._marker)
+        if spec is None:
+            return
+        border, bevel, width = spec
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        half = width / 2.0
+        rect = QRectF(self.rect()).adjusted(half, half, -half, -half)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(border, width))
+        painter.drawRoundedRect(rect, 9.0, 9.0)
+        painter.setPen(QPen(bevel, 2.0))
+        painter.drawLine(QPoint(round(rect.left() + 8), round(rect.bottom())),
+                         QPoint(round(rect.right() - 8), round(rect.bottom())))
 
 
 def tile_style(family: Family, selector: str) -> str:
@@ -28,9 +69,6 @@ color: white; border: 1px solid {bottom}; border-bottom: 3px solid {bevel}; bord
 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {top},stop:1 {top});
 border-color: {bevel};
 }}
-{selector}[marker="next"] {{ border: 3px solid #FCD34D; border-bottom: 3px solid #F59E0B; }}
-{selector}[marker="executed"] {{ border: 2px solid #6EE7B7; border-bottom: 3px solid #10B981; }}
-{selector}[marker="fault"] {{ border: 2px solid #FDA4AF; border-bottom: 3px solid #E11D48; }}
 {selector}:focus {{ border: 2px solid #0F172A; }}
 """
 
@@ -226,6 +264,9 @@ class TileRow(QFrame):
         self._known_labels: tuple[str, ...] | None = None
         self._marker = None
         self._opacity: QGraphicsOpacityEffect | None = None
+        self._pending_imm_text: str | None = None
+        self._imm_timer = QTimer(self, interval=150, singleShot=True)
+        self._imm_timer.timeout.connect(self._flush_immediate)
         self.setProperty("tileIndex", index)
         self.setMinimumHeight(38)
         self.setFixedHeight(38)
@@ -233,46 +274,30 @@ class TileRow(QFrame):
         layout.setContentsMargins(2, 0, 2, 1)
         layout.setSpacing(6)
 
-        self.address = QLabel()
+        self.address = QLabel(objectName="tileAddress")
         self.address.setFixedWidth(56)
         self.address.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.address.setStyleSheet("font: bold 10.5px 'Consolas'; color: #64748B;")
         layout.addWidget(self.address)
 
-        self.body = QFrame(objectName="tileBody")
+        self.body = TileBody("tileBody")
         self.body.setProperty("tileDragIndex", index)
         self.body.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.body.setStyleSheet(tile_style(spec.family, "QFrame#tileBody") + """
-QFrame#tileBody QLabel { color: white; font: bold 12px 'Consolas'; background: transparent; }
-QFrame#tileBody QComboBox, QFrame#tileBody QLineEdit {
-    font: bold 11px 'Consolas'; padding: 1px 4px; background: rgba(255,255,255,245);
-    color: #0F172A; border: 1px solid rgba(15,23,42,45); border-radius: 6px;
-}
-QFrame#tileBody QPushButton {
-    color: white; background-color: rgba(0,0,0,50); border: 1px solid rgba(255,255,255,35);
-    border-radius: 6px; font-weight: bold; font-size: 10.5px; padding: 2px 5px;
-}
-QFrame#tileBody QPushButton:hover { background-color: rgba(0,0,0,85); }
-QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
-""")
+        self.body.setStyleSheet(tile_style(spec.family, "QFrame#tileBody"))
         inner = QHBoxLayout(self.body)
         inner.setContentsMargins(8, 3, 6, 4)
         inner.setSpacing(4)
-        mnemonic = QLabel(spec.mnemonic.upper())
+        mnemonic = QLabel(spec.mnemonic.upper(), objectName="tileMnemonic")
         mnemonic.setProperty("tileDragIndex", index)
         mnemonic.setToolTip(spec.description)
-        mnemonic.setStyleSheet("font: 800 12px 'Consolas'; color: white; margin-right: 2px;")
         self.mnemonic_label = mnemonic
         inner.addWidget(mnemonic)
 
         for pos, role in enumerate(spec.operands):
             if pos > 0 and not (spec.indirect and role == Operand.RS1):
-                comma = QLabel(",")
-                comma.setStyleSheet("color: rgba(255,255,255,200); font: bold 11px 'Consolas';")
+                comma = QLabel(",", objectName="tilePunct")
                 inner.addWidget(comma)
             if spec.indirect and role == Operand.RS1:
-                paren_l = QLabel("(")
-                paren_l.setStyleSheet("color: rgba(255,255,255,200); font: bold 11px 'Consolas';")
+                paren_l = QLabel("(", objectName="tilePunct")
                 inner.addWidget(paren_l)
             if role == Operand.IMM:
                 control = QLineEdit()
@@ -282,23 +307,22 @@ QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
                 control.setToolTip(f"Inmediato decimal o hexadecimal entre {low} y {high}.")
                 control.setAccessibleName("Inmediato")
                 control.textEdited.connect(self._immediate)
+                control.editingFinished.connect(self._flush_immediate)
             else:
                 control = QComboBox()
-                control.setStyleSheet("QComboBox { padding-right: 12px; } QComboBox::drop-down { width: 14px; }")
                 if role == Operand.TARGET:
                     control.setMinimumWidth(64)
                     control.setMaximumWidth(108)
                     control.setAccessibleName("Etiqueta de destino")
                 else:
-                    control.addItems(_REGISTERS)
+                    control.setModel(_register_model())
                     control.setFixedWidth(52)
                     control.setAccessibleName(_ROLE_LABELS[role.value])
                 control.currentIndexChanged.connect(lambda value, role=role: self._choose(role, value))
             self._controls[role] = control
             inner.addWidget(control)
             if spec.indirect and role == Operand.RS1:
-                paren_r = QLabel(")")
-                paren_r.setStyleSheet("color: rgba(255,255,255,200); font: bold 11px 'Consolas';")
+                paren_r = QLabel(")", objectName="tilePunct")
                 inner.addWidget(paren_r)
         inner.addStretch()
 
@@ -326,8 +350,13 @@ QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
             self.body.setProperty("tileDragIndex", index)
             self.mnemonic_label.setProperty("tileDragIndex", index)
             self.grip.setProperty("tileDragIndex", index)
-            self._marker = None
-            self.mark("")
+            if self._marker == "":
+                address = f"0x{index * 4:04X}"
+                self.address.setText(address)
+                self.address.setToolTip(address)
+            else:
+                self._marker = None
+                self.mark("")
 
     def set_drag_dimmed(self, dimmed: bool) -> None:
         if dimmed:
@@ -378,12 +407,25 @@ QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
             value = self._controls[role].currentData() if role == Operand.TARGET else current
             self.edited.emit(self.index, replace(self.tile, **{role.value: value}))
 
+    def flush_edits(self) -> None:
+        self._flush_immediate()
+
     def _immediate(self, text: str) -> None:
+        self._pending_imm_text = text
+        self._imm_timer.start()
+
+    def _flush_immediate(self) -> None:
+        self._imm_timer.stop()
+        if self._pending_imm_text is None or self.tile is None:
+            return
+        text = self._pending_imm_text
+        self._pending_imm_text = None
         try:
             value = self.parser(text.strip())
         except ValueError:
             value = None
-        self.edited.emit(self.index, replace(self.tile, imm=value))
+        if value != self.tile.imm:
+            self.edited.emit(self.index, replace(self.tile, imm=value))
 
     def _edit_label(self) -> None:
         value, accepted = QInputDialog.getText(self, "Etiquetas de instrucción", "Nombres separados por comas",
@@ -396,13 +438,12 @@ QFrame#tileBody QPushButton:focus { border: 2px solid #FDE68A; }
         if state == self._marker:
             return
         self._marker = state
-        self.body.setProperty("marker", state)
-        refresh_style(self.body)
+        self.body.set_marker(state)
         address = f"0x{self.index * 4:04X}"
         prefix = {"next": "▶ ", "executed": "✓ ", "fault": "! "}.get(state, "")
         self.address.setText(prefix + address)
-        color = {"next": "#1D4ED8", "executed": "#047857", "fault": "#BE123C"}.get(state, "#64748B")
-        self.address.setStyleSheet(f"font: bold 10.5px 'Consolas'; color: {color};")
+        self.address.setProperty("marker", state)
+        refresh_style(self.address)
         self.address.setToolTip({"next": "PC visible", "executed": "Instrucción ejecutada",
                                  "fault": "Instrucción con error"}.get(state, address))
 
@@ -507,6 +548,7 @@ class TileTrack(QScrollArea):
     edited = Signal(int, object)
     reorder = Signal(int, int)
     remove = Signal(int)
+    row_created = Signal(object)
 
     def __init__(self, catalogue: tuple[InstructionSpec, ...], parser: Callable[[str], int], parent=None) -> None:
         super().__init__(parent, objectName="tileTrack", widgetResizable=True)
@@ -518,6 +560,7 @@ class TileTrack(QScrollArea):
         self.tiles: tuple[TileNode, ...] = ()
         self.rows: list[TileRow] = []
         self._marked: set[int] = set()
+        self._slot_state: tuple[int | None, Mnemonic | None] = (None, None)
         self.canvas = TrackCanvas()
         self.stack = QVBoxLayout(self.canvas)
         self.stack.setContentsMargins(8, 8, 8, 10)
@@ -541,29 +584,36 @@ class TileTrack(QScrollArea):
         structure = tuple(t.mnemonic for t in tiles)
         if structure != tuple(t.mnemonic for t in prior):
             self.show_slot(None)
-            pool: dict[Mnemonic, deque[TileRow]] = defaultdict(deque)
-            for row in self.rows:
-                self.stack.removeWidget(row)
-                pool[row.spec.mnemonic].append(row)
-            self.rows.clear()
-            self._marked.clear()
-            for index, tile in enumerate(tiles):
-                bucket = pool[tile.mnemonic]
-                if bucket:
-                    row = bucket.popleft()
-                    row.set_index(index)
-                else:
-                    row = TileRow(index, self.by_mnemonic[tile.mnemonic], self.parser)
-                    row.edited.connect(self.edited.emit)
-                    row.reorder.connect(self.reorder.emit)
-                    row.remove.connect(self.remove.emit)
-                self.stack.insertWidget(index, row)
-                row.show()
-                self.rows.append(row)
-            for leftover in pool.values():
-                for row in leftover:
-                    row.hide()
-                    row.deleteLater()
+            self.canvas.setUpdatesEnabled(False)
+            try:
+                pool: dict[Mnemonic, deque[TileRow]] = defaultdict(deque)
+                for row in self.rows:
+                    self.stack.removeWidget(row)
+                    pool[row.spec.mnemonic].append(row)
+                self.rows.clear()
+                self._marked.clear()
+                for index, tile in enumerate(tiles):
+                    bucket = pool[tile.mnemonic]
+                    if bucket:
+                        row = bucket.popleft()
+                        row.tile = None
+                        row.set_drag_dimmed(False)
+                        row.set_index(index)
+                    else:
+                        row = TileRow(index, self.by_mnemonic[tile.mnemonic], self.parser)
+                        row.edited.connect(self.edited.emit)
+                        row.reorder.connect(self.reorder.emit)
+                        row.remove.connect(self.remove.emit)
+                        self.row_created.emit(row)
+                    self.stack.insertWidget(index, row)
+                    row.show()
+                    self.rows.append(row)
+                for leftover in pool.values():
+                    for row in leftover:
+                        row.hide()
+                        row.deleteLater()
+            finally:
+                self.canvas.setUpdatesEnabled(True)
         labels = tuple(dict.fromkeys(label for tile in tiles for label in tile.labels))
         for row, tile in zip(self.rows, tiles, strict=True):
             row.set_model(tile, labels)
@@ -596,6 +646,10 @@ class TileTrack(QScrollArea):
         return len(self.rows)
 
     def show_slot(self, index: int | None, mnemonic: Mnemonic | None = None) -> None:
+        state = (index, mnemonic if index is not None else None)
+        if state == self._slot_state:
+            return
+        self._slot_state = state
         self.stack.removeWidget(self.slot)
         if index is None:
             self.slot.hide()
@@ -604,7 +658,10 @@ class TileTrack(QScrollArea):
         self.slot.set_slot(index, mnemonic)
         self.stack.insertWidget(index, self.slot)
         self.slot.show()
-        self.canvas.layout().activate()
+
+    def flush_edits(self) -> None:
+        for row in self.rows:
+            row.flush_edits()
 
     def follow(self, index: int) -> None:
         if 0 <= index < len(self.rows):

@@ -5,7 +5,7 @@ import json
 from PySide6.QtCore import QByteArray, QObject, QTimer, Qt, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-MODEL = "deepseek-flash"
+MODEL = "deepseek-chat"
 API_BASE = "https://api.deepseek.com"
 TIMEOUT_MS = 15_000
 _MAX_RESPONSE = 384 * 1024

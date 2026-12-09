@@ -53,6 +53,7 @@ def test_masked_credentials_and_offline_guide(desk):
 def test_tutor_remains_visible_and_usable_during_clear_and_running(desk):
     window, client = desk
     dock, tutor = window.builder_dock, window.tutor
+    click(dock.tutor_tab)
     click(dock.size_button)
     dock.panel.prompt.setText("¿Qué hace add?")
     click(dock.panel.send)
@@ -89,6 +90,7 @@ def test_accept_button_is_the_only_path_from_preview_to_program(desk):
     window, client = desk
     dock, tutor = window.builder_dock, window.tutor
     assert tutor.configure(TEST_KEY, False)
+    click(dock.tutor_tab)
     click(dock.size_button)
     original = window.session.draft
     click(dock.panel.propose)
@@ -110,3 +112,52 @@ def test_accept_button_is_the_only_path_from_preview_to_program(desk):
     click(window.library.buttons[original.tiles[0].mnemonic])
     assert tutor.preview and not dock.panel.accept.isEnabled()
     assert "El borrador cambió" in dock.panel.preview_note.text()
+
+
+def test_tutor_html_rendering_activity_and_exercise_card(desk):
+    window, client = desk
+    dock, tutor = window.builder_dock, window.tutor
+    assert "Tutor RV32I listo" in dock.panel.history.toPlainText()
+
+    # size_button on asm_tab expands assembly listing without switching to Tutor
+    click(dock.size_button)
+    assert dock.stack.currentWidget() is window.listing and dock.size_button.text() == "Contraer"
+    click(dock.size_button)
+    assert dock.stack.currentWidget() is window.listing and dock.size_button.text() == "Ampliar"
+
+    click(dock.tutor_tab)
+    assert tutor.configure(TEST_KEY, False)
+    click(dock.panel.explain)
+    assert dock.panel.activity_bar.isVisible()
+    client.respond(tool_calls(call_tool("get_simulator_detail", {"scope": "estado"})))
+    assert "Leyendo estado del procesador" in dock.panel.activity_label.text()
+    client.respond(answer(
+        "### Estado\n"
+        "Revisa **x1** con `addi x1, x0, 7`.\n\n"
+        "| PC | Instrucción |\n"
+        "|---|---|\n"
+        "| 0x0000 | `addi x2, x0, 5` |\n"
+        "- Paso siguiente: ejecuta `Paso`"
+    ))
+    assert not dock.panel.activity_bar.isVisible()
+    html_out = dock.panel.history.toHtml()
+    assert "font-weight:700" in html_out and "Consolas" in html_out
+    assert "Instrucción" in dock.panel.history.toPlainText() and "|---" not in dock.panel.history.toPlainText()
+
+    # Pending proposal badge stays visible on tab even when collapsed
+    click(dock.panel.propose)
+    client.respond(tool_calls(call_tool(PROPOSE, proposal())))
+    client.respond(answer("Propuesta lista."))
+    assert "Propuesta" in dock.tutor_tab.text()
+    click(dock.size_button)
+    assert not dock.panel.proposal.isVisible() and "Propuesta" in dock.tutor_tab.text()
+
+    # Exercise card & goal chip feedback
+    click(dock.panel.new_exercise)
+    client.respond(answer('{"title":"Carga 7","statement":"Deja 7 en x1.","goals":[{"kind":"register","location":1,"value":7}]}'))
+    assert dock.panel.exercise_card.isVisible()
+    assert dock.panel.exercise_title.text() == "Carga 7"
+    click(window.run)
+    wait_until(lambda: window.session.state == SessionState.FINISHED, seconds=3.0)
+    click(dock.panel.check)
+    assert dock.panel._goal_chips[0].property("goalState") == "ok"

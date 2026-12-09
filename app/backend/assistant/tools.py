@@ -12,6 +12,7 @@ from app.backend.assistant.response_parser import (
 DETAIL = "get_simulator_detail"
 VALIDATE = "validate_candidate_tiles"
 PROPOSE = "propose_tiles_preview"
+STEP = "step_simulator"
 _SCOPES = ("estado", "registros", "memoria", "historial", "programa")
 _INT = {"type": "integer"}
 _TILES = {
@@ -27,7 +28,7 @@ _TILES = {
 }
 _FIELDS = {
     DETAIL: (
-        "Consulta solo la captura real. Para memoria usa start con dirección decimal alineada "
+        "Consulta el estado real del simulador. Para memoria usa start con dirección decimal alineada "
         "(4096 a 5116) y words entre 1 y 32. Para historial usa last_n de 1 a 8. "
         "Para programa usa start como índice de ficha y count hasta 24.",
         {"scope": {"type": "string", "enum": list(_SCOPES)},
@@ -35,6 +36,14 @@ _FIELDS = {
                     "properties": {"start": _INT, "words": _INT, "last_n": _INT, "count": _INT,
                                    "registers": {"type": "array", "maxItems": 32, "items": _INT}}}},
         ("scope",),
+    ),
+    STEP: (
+        "Avanza el simulador de TIKU paso a paso cuando el estudiante pida avanzar, ejecutar el siguiente paso "
+        "o ir paso a paso. Usa mode='phase' (1 fase: IF/ID/EX/WB) o mode='instruction' (instrucción completa) "
+        "y steps de 1 a 4.",
+        {"mode": {"type": "string", "enum": ["phase", "instruction"]},
+         "steps": _INT},
+        ("mode",),
     ),
     VALIDATE: (
         "Comprueba fichas de un programa independiente. Proporciona solo los operandos de cada mnemónico.",
@@ -56,6 +65,7 @@ _FIELDS = {
 class ToolResult:
     data: dict
     preview: ProposalPreview | None = None
+    stepped_view: SimulationView | None = None
 
 
 class ToolHandlers:
@@ -115,6 +125,15 @@ class ToolHandlers:
         result["estado"] = "Vista previa validada. Falta aprobación del usuario."
         return ToolResult(result, preview)
 
+    def step(self, args: dict, _view: SimulationView) -> ToolResult:
+        obj = object_fields(args, {"mode"}, {"steps"})
+        mode = obj["mode"]
+        if mode not in ("phase", "instruction"):
+            raise ProtocolError("Usa mode='phase' o mode='instruction'.")
+        steps = int_field(obj.get("steps", 1), 1, 4)
+        new_view = self._facade.step_simulator(mode, steps)
+        return ToolResult(ContextManager.compact(new_view), stepped_view=new_view)
+
     @staticmethod
     def _verdict(diagnostics: tuple, size: int) -> dict:
         return {"valida": not diagnostics, "fichas": size, "diagnosticos": [
@@ -124,7 +143,10 @@ class ToolHandlers:
 
 class ToolRegistry:
     def __init__(self, handlers: ToolHandlers):
-        self._handlers = {DETAIL: handlers.detail, VALIDATE: handlers.validate, PROPOSE: handlers.propose}
+        self._handlers = {
+            DETAIL: handlers.detail, VALIDATE: handlers.validate,
+            PROPOSE: handlers.propose, STEP: handlers.step,
+        }
 
     @staticmethod
     def definitions() -> list[dict]:

@@ -194,6 +194,7 @@ def test_library_persistence_and_invalid_edit_recovery(window, tmp_path, monkeyp
     control.setFocus()
     control.selectAll()
     QTest.keyClicks(control, "2048")
+    wait_until(lambda: bool(window.session.listing.diagnostics))
     assert window.session.listing.diagnostics[0].code == "E_IMMEDIATE"
     click(window.prepare)
     assert window.session.state == State.ERROR

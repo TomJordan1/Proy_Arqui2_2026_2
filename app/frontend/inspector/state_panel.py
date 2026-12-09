@@ -12,6 +12,8 @@ from app.paths import resource_path
 _DISPLAY = Qt.ItemDataRole.DisplayRole
 _BACKGROUND = Qt.ItemDataRole.BackgroundRole
 _TOOLTIP = Qt.ItemDataRole.ToolTipRole
+_ALL_REG_ROWS = tuple(range(32))
+_ALL_MEM_ROWS = tuple(range(DATA_SIZE // 4))
 
 
 def _word(value: int, base: str) -> str:
@@ -30,7 +32,7 @@ class StateTable(QAbstractTableModel):
         self.trace = None
         self.base = "Hex"
         self.flash = False
-        self.rows = tuple(range(32 if registers else DATA_SIZE // 4))
+        self.rows = _ALL_REG_ROWS if registers else _ALL_MEM_ROWS
         self.lock_icon = QIcon(str(resource_path("public/icons/lock.svg"))) if registers else None
 
     def rowCount(self, parent=QModelIndex()) -> int:
@@ -44,22 +46,79 @@ class StateTable(QAbstractTableModel):
             return ("Reg.", "Cambio", "Valor")[section] if self.registers else ("Dirección", "Bytes (LE)", "Palabra")[section]
         return None
 
+    def _emit_row(self, row_idx: int, roles: list[int]) -> None:
+        self.dataChanged.emit(self.index(row_idx, 0), self.index(row_idx, 2), roles)
+
     def set_flash(self, active: bool) -> None:
         if self.flash != active:
             self.flash = active
-            if self.rows:
-                self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 2), [_BACKGROUND])
+            if not self.rows or self.trace is None:
+                return
+            if self.registers:
+                change = self.trace.reg_change
+                if change is not None:
+                    row_id = change[0]
+                    row_idx = row_id if len(self.rows) == 32 else (self.rows.index(row_id) if row_id in self.rows else -1)
+                    if row_idx >= 0:
+                        self._emit_row(row_idx, [_BACKGROUND])
+            else:
+                access = self.trace.mem_access
+                if access is not None:
+                    self._emit_row((access.address - DATA_BASE) // 4, [_BACKGROUND])
 
     def update_state(self, snapshot: CpuSnapshot, trace: StepTrace | None, base: str, only_used: bool) -> None:
         rows = tuple(sorted(snapshot.used_registers)) if only_used and self.registers else (
-            tuple(range(32)) if self.registers else self.rows)
+            _ALL_REG_ROWS if self.registers else self.rows)
         if rows != self.rows:
             self.beginResetModel()
             self.rows, self.snapshot, self.trace, self.base = rows, snapshot, trace, base
             self.endResetModel()
-        elif (snapshot, trace, base) != (self.snapshot, self.trace, self.base):
-            self.snapshot, self.trace, self.base = snapshot, trace, base
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 2), [])
+            return
+        if (snapshot, trace, base) == (self.snapshot, self.trace, self.base):
+            return
+        prev_snapshot, prev_trace, prev_base = self.snapshot, self.trace, self.base
+        self.snapshot, self.trace, self.base = snapshot, trace, base
+        if base != prev_base:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 2), [_DISPLAY])
+            return
+        if self.registers:
+            changed_ids: set[int] = set()
+            if prev_trace and prev_trace.reg_change:
+                changed_ids.add(prev_trace.reg_change[0])
+            if trace and trace.reg_change:
+                changed_ids.add(trace.reg_change[0])
+            if snapshot.registers != prev_snapshot.registers and not (
+                prev_snapshot.step + 1 == snapshot.step and prev_snapshot.program_version == snapshot.program_version
+            ):
+                new_regs, old_regs = snapshot.registers, prev_snapshot.registers
+                for r in self.rows:
+                    if new_regs[r] != old_regs[r]:
+                        changed_ids.add(r)
+            if len(self.rows) == 32:
+                for r in changed_ids:
+                    self._emit_row(r, [])
+            else:
+                row_map = {r: idx for idx, r in enumerate(self.rows)}
+                for r in changed_ids:
+                    idx = row_map.get(r)
+                    if idx is not None:
+                        self._emit_row(idx, [])
+        else:
+            changed_rows: set[int] = set()
+            if prev_trace and prev_trace.mem_access:
+                changed_rows.add((prev_trace.mem_access.address - DATA_BASE) // 4)
+            if trace and trace.mem_access:
+                changed_rows.add((trace.mem_access.address - DATA_BASE) // 4)
+            if snapshot.memory != prev_snapshot.memory and not (
+                prev_snapshot.step + 1 == snapshot.step and prev_snapshot.program_version == snapshot.program_version
+            ):
+                new_mem, old_mem = snapshot.memory, prev_snapshot.memory
+                for i in range(len(self.rows)):
+                    off = i * 4
+                    if new_mem[off:off + 4] != old_mem[off:off + 4]:
+                        changed_rows.add(i)
+            for idx in changed_rows:
+                self._emit_row(idx, [])
 
     def data(self, index: QModelIndex, role=_DISPLAY):
         if not index.isValid():

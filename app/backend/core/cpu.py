@@ -7,7 +7,7 @@ from app.backend.contracts import (
     Mnemonic, StepTrace, WORD_BYTES, WORD_MASK,
 )
 from app.backend.core.assembler import Program
-from app.backend.core.encoding import DecodedInstruction, decode, sign_extend
+from app.backend.core.encoding import DecodedInstruction, sign_extend
 from app.backend.core.step_guide import build_trace
 
 
@@ -106,13 +106,15 @@ class Cpu:
             return None
         if prior.pc % WORD_BYTES or not 0 <= prior.pc < self.program.end_pc:
             raise CpuFault(Diagnostic("E_FETCH_PC", f"PC inválido: 0x{prior.pc:04X}.", pc=prior.pc))
-        row = self.program.rows[prior.pc // WORD_BYTES]
+        index = prior.pc // WORD_BYTES
+        row = self.program.rows[index]
         if row.word is None:
             raise _fault(row, "E_FETCH_WORD", "Instrucción sin palabra de máquina.", prior.pc)
-        try:
-            ins = decode(row.word)
-        except ValueError as error:
-            raise _fault(row, "E_DECODE", str(error), prior.pc) from error
+        ins = self.program.decoded[index]
+        if isinstance(ins, ValueError):
+            raise _fault(row, "E_DECODE", str(ins), prior.pc) from ins
+        if ins is None:
+            raise _fault(row, "E_FETCH_WORD", "Instrucción sin palabra de máquina.", prior.pc)
 
         effects = _effects(ins, row, prior, self.program.end_pc)
         regs = prior.registers

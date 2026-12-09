@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="m2 6 2.5 2.5L10 3" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="tiku-check" x1="12" y1="5" x2="12" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#C9DDFC"/>
+    </linearGradient>
+  </defs>
+  <path d="M5 12.5L9.5 17L19 7.5" stroke="url(#tiku-check)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
