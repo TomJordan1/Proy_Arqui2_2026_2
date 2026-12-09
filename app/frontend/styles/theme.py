@@ -82,7 +82,31 @@ QLabel#returnStrip { color: #FFFFFF; background: #9F1239; padding: 4px; font-wei
 QLabel#emptyCue { background: #F8FAFC; color: #475569; border: 1px dashed #9AAFC9;
                   border-radius: 8px; padding: 6px; }
 QLabel#eraserHint { color: #9F1239; padding: 3px; }
-QLabel#listingTitle { color: #E2E8F0; background: #1E293B; padding: 4px 9px; font-weight: bold; }
+QFrame#builderDockBar { background: #1E293B; }
+QFrame#builderDockBar QPushButton {
+    background: #263449; color: #E2E8F0; border-color: #536782; font-size: 11px; padding: 3px 5px;
+}
+QFrame#builderDockBar QPushButton:checked { background: #365276; border-color: #86ADF0; color: white; }
+QFrame#builderDockBar QPushButton:focus { border: 2px solid #FBBF24; }
+QFrame#tutorPanel { background: #F8FAFC; }
+QFrame#tutorSettings { background: #EDF4FC; border: 1px solid #B3C8DF; border-radius: 7px; }
+QFrame#builderDiagnostic { background: #FFF1F2; border-bottom: 1px solid #FDA4AF; }
+QFrame#builderDiagnostic QLabel { color: #9F1239; font-weight: bold; }
+QPlainTextEdit#tutorHistory {
+    background-color: #FFFFFF; border: 1px solid #CFD9E6; border-radius: 6px; padding: 3px;
+}
+QPlainTextEdit#tutorHistory:focus { border: 2px solid #1D4ED8; }
+QFrame#proposalPreview { background: #F0F7FF; border: 1px dashed #6091C4; border-radius: 7px; }
+QLabel#previewTitle { color: #173C6B; font-weight: bold; }
+QListWidget#tutorPreviewRows { background: #FFFFFF; border: 1px solid #CFD9E6; font: 11px 'Consolas'; }
+QPushButton#sendTutor, QPushButton#acceptTutorProposal {
+    color: #FFFFFF; background: #1D4ED8; border-color: #1E40AF; font-weight: bold;
+}
+QPushButton#sendTutor:hover, QPushButton#acceptTutorProposal:hover { background: #1740B0; }
+QPushButton#sendTutor:disabled, QPushButton#acceptTutorProposal:disabled {
+    color: #475569; background: #E2E8F0; border-color: #B9C7D8;
+}
+QPushButton#sendTutor:focus, QPushButton#acceptTutorProposal:focus { border: 2px solid #0F172A; }
 QTableView { gridline-color: #E2E8F0; border: 0; background: #FFFFFF; alternate-background-color: #F8FAFC;
              color: #0F172A; font-family: 'Consolas'; font-size: 11px; selection-background-color: #DBEAFE; }
 QTableView#listing { background: #0F172A; alternate-background-color: #121F35; color: #E2E8F0;
