@@ -1,21 +1,20 @@
 """Tutor permanente en la base del constructor."""
+from html import escape
+
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
-    QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from app.backend.assistant.budget import LIMIT_RANGES, TutorLimits, Usage
 from app.backend.assistant.controller import AssistantController
 from app.backend.assistant.tools import DETAIL, PROPOSE
 from app.backend.contracts import Diagnostic, ProposalPreview, TutorMessage, TutorStatus
 from app.frontend.editor.listing import AssemblyView
+from app.frontend.editor.tutor_history import TutorHistory
+from app.frontend.styles.theme import refresh_style
 
-_COLORS = {
-    TutorStatus.UNCONFIGURED: "#CBD5E1", TutorStatus.CONFIGURED: "#93C5FD",
-    TutorStatus.CONNECTED: "#86EFAC", TutorStatus.BUSY: "#FDE68A",
-    TutorStatus.OFFLINE: "#FED7AA", TutorStatus.ERROR: "#FECDD3",
-}
 _DEFAULT_PROPOSAL = ("Sustituye el borrador por un programa que cargue 7 en x2 y 5 en x3 "
                      "y sume ambos en x5. Usa una vista previa y espera mi aprobación.")
 
@@ -47,6 +46,14 @@ class TutorPanel(QFrame):
         self.notice.setWordWrap(True)
         self.notice.setObjectName("quiet")
         top.addWidget(self.notice, 1)
+        self.new_chat = _button("Nueva", "newTutorConversation", "Iniciar otra conversación y limpiar el contexto activo")
+        self.new_chat.setAccessibleName("Nueva conversación del Tutor IA")
+        self.new_chat.clicked.connect(tutor.new_conversation)
+        top.addWidget(self.new_chat)
+        self.usage_button = _button("Consumo", "tutorUsage")
+        self.usage_button.setAccessibleName("Consumo y límites del Tutor IA")
+        self.usage_button.clicked.connect(self._show_usage)
+        top.addWidget(self.usage_button)
         self.cancel = _button("Cancelar", "cancelTutor", "Cancelar la solicitud en curso")
         self.cancel.clicked.connect(tutor.cancel)
         top.addWidget(self.cancel)
@@ -55,12 +62,12 @@ class TutorPanel(QFrame):
         self.settings = self._settings()
         self.settings.hide()
         layout.addWidget(self.settings)
-        self.history = QPlainTextEdit(objectName="tutorHistory")
-        self.history.setReadOnly(True)
-        self.history.setAccessibleName("Historial del Tutor IA")
-        self.history.setPlaceholderText("Consulta una instrucción, explica el paso o propone un programa.")
-        self.history.setMinimumHeight(32)
+        self.history = TutorHistory()
         layout.addWidget(self.history, 1)
+        self.copy_code = _button("Copiar código", "copyTutorCode", "Copiar el último bloque de código de DeepSeek")
+        self.copy_code.clicked.connect(self.history.copy_code)
+        self.copy_code.hide()
+        layout.addWidget(self.copy_code, alignment=Qt.AlignmentFlag.AlignRight)
         self.proposal = self._proposal()
         self.proposal.hide()
         layout.addWidget(self.proposal)
@@ -98,9 +105,13 @@ class TutorPanel(QFrame):
         tutor.status_changed.connect(self._render_status)
         tutor.exercise_changed.connect(self._render_status)
         tutor.proposal_ready.connect(self._render_preview)
+        tutor.response_partial.connect(self.history.set_progress)
+        tutor.conversation_reset.connect(self._reset_history)
+        tutor.usage_changed.connect(self._render_usage)
         for message in tutor.transcript:
             self._append(message)
         self._render_status()
+        self._render_usage()
 
     def _settings(self) -> QFrame:
         section = QFrame(objectName="tutorSettings")
@@ -152,8 +163,8 @@ class TutorPanel(QFrame):
         column.addWidget(self.preview_rows)
         self.preview_note = QLabel(objectName="quiet")
         self.preview_note.setTextFormat(Qt.TextFormat.PlainText)
-        self.preview_note.setWordWrap(True)
-        self.preview_note.setMaximumHeight(32)
+        self.preview_note.setMinimumWidth(0)
+        self.preview_note.setWordWrap(False)
         column.addWidget(self.preview_note)
         buttons = QHBoxLayout()
         self.accept = _button("Aceptar e insertar", "acceptTutorProposal")
@@ -230,21 +241,108 @@ class TutorPanel(QFrame):
             self.accept_requested.emit(self.tutor.preview)
 
     def _append(self, message: TutorMessage) -> None:
-        self.history.appendPlainText(f"{message.source}\n{message.text}\n")
-        self.history.moveCursor(QTextCursor.MoveOperation.End)
+        self.history.add_message(message)
+        self.copy_code.setVisible(bool(self.history.latest_code) and not self.tutor.busy)
+
+    def _reset_history(self) -> None:
+        self.history.reset()
+        self.copy_code.hide()
+
+    @staticmethod
+    def _usage_line(label: str, usage: Usage) -> str:
+        return (f"{label} · {usage.total:,} tokens, {usage.requests} solicitudes\n"
+                f"Entrada {usage.prompt:,} · salida {usage.output:,} · razonamiento incluido {usage.reasoning:,}\n"
+                f"Solicitudes con uso estimado {usage.estimated}")
+
+    def _render_usage(self) -> None:
+        today = self.tutor.daily_usage
+        self.usage_button.setToolTip(f"{today.total:,} tokens hoy · abre Consumo y límites"
+                                     if today is not None else "Consulta el presupuesto local")
+
+    def _show_usage(self) -> None:
+        self.tutor.refresh_usage()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Consumo y límites del Tutor IA")
+        dialog.setMinimumWidth(440)
+        column = QVBoxLayout(dialog)
+        session = QLabel()
+        daily = QLabel()
+        for label in (session, daily):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            column.addWidget(label)
+
+        def update_usage() -> None:
+            session.setText(self._usage_line("Sesión", self.tutor.session_usage))
+            today = self.tutor.daily_usage
+            if today is None:
+                daily.setText("El registro diario no está disponible.")
+            else:
+                left = max(0, self.tutor.limits.daily_tokens - today.total)
+                daily.setText(self._usage_line("Hoy", today) + f"\nPresupuesto restante {left:,} tokens")
+
+        update_usage()
+        form = QFormLayout()
+        enabled = QCheckBox("Permitir consultas a DeepSeek")
+        enabled.setChecked(self.tutor.limits.enabled)
+        form.addRow(enabled)
+        inputs = {}
+        labels = {
+            "input_tokens": "Entrada por solicitud", "output_tokens": "Salida por respuesta",
+            "model_calls": "Llamadas por interacción", "retries": "Reintentos recuperables",
+            "daily_tokens": "Presupuesto diario",
+        }
+        for name, bounds in LIMIT_RANGES.items():
+            control = QSpinBox()
+            control.setRange(*bounds)
+            control.setValue(getattr(self.tutor.limits, name))
+            control.setAccessibleName(labels[name])
+            inputs[name] = control
+            form.addRow(labels[name], control)
+        column.addLayout(form)
+        note = QLabel("Una solicitud simultánea. El presupuesto se aplica a TIKU en este equipo. "
+                      "El saldo de DeepSeek se administra por separado.")
+        note.setWordWrap(True)
+        column.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        warning = QLabel(objectName="budgetWarning", wordWrap=True)
+        column.addWidget(warning)
+        column.addWidget(buttons)
+
+        def submit() -> None:
+            limits = TutorLimits(**{key: control.value() for key, control in inputs.items()}, enabled=enabled.isChecked())
+            if self.tutor.configure_limits(limits):
+                dialog.accept()
+            else:
+                warning.setText(self.tutor.notice)
+
+        buttons.accepted.connect(submit)
+        buttons.rejected.connect(dialog.reject)
+        self.tutor.usage_changed.connect(update_usage)
+        try:
+            dialog.exec()
+        finally:
+            self.tutor.usage_changed.disconnect(update_usage)
+            dialog.deleteLater()
 
     def _render_status(self) -> None:
         busy = self.tutor.busy
-        self.notice.setText(self.tutor.notice)
-        self.notice.setToolTip(self.tutor.notice)
+        connected = self.tutor.limits.enabled
+        notice = self.tutor.notice if connected else "Conexión desactivada. Puedes consultar la referencia local."
+        self.notice.setText(notice)
+        self.notice.setToolTip(notice)
         self.cancel.setVisible(busy)
-        for button in (self.send, self.explain, self.propose, self.new_exercise, self.save_key, self.key_input):
+        for button in (self.send, self.save_key, self.key_input):
             button.setEnabled(not busy)
-        self.balance.setEnabled(self.tutor.has_key and not busy)
+        for button in (self.explain, self.propose, self.new_exercise):
+            button.setEnabled(not busy and connected)
+        self.balance.setEnabled(self.tutor.has_key and not busy and connected)
         self.remove_key.setEnabled(not busy and (self.tutor.has_key or self.tutor.status == TutorStatus.ERROR))
-        self.hint.setEnabled(not busy and self.tutor.exercise is not None and self.tutor.hint_level < 3)
+        self.hint.setEnabled(not busy and connected and self.tutor.exercise is not None and self.tutor.hint_level < 3)
         self.hint.setText(f"Pista {self.tutor.hint_level + 1}/3" if self.tutor.exercise and self.tutor.hint_level < 3 else "Pista")
         self.check.setEnabled(self.tutor.exercise is not None)
+        self.copy_code.setVisible(bool(self.history.latest_code) and not busy)
         self._update_preview_access()
 
     def _render_preview(self, preview: ProposalPreview | None) -> None:
@@ -265,9 +363,11 @@ class TutorPanel(QFrame):
         if preview is not None:
             fresh = preview.program_version == self._version
             self.accept.setEnabled(fresh and self._editable and not self.tutor.busy)
-            self.preview_note.setText(preview.explanation_es if fresh
-                                      else "El borrador cambió. Solicita una nueva propuesta.")
-            self.preview_note.setToolTip(self.preview_note.text())
+            note = preview.explanation_es if fresh else "El borrador cambió. Solicita una nueva propuesta."
+            self.preview_note.setText(self.preview_note.fontMetrics().elidedText(note, Qt.TextElideMode.ElideRight,
+                                                                                  max(100, self.width() - 34)))
+            self.preview_note.setToolTip(f"<p>{escape(note)}</p>")
+            self.preview_note.setAccessibleDescription(note)
 
 
 class BottomDockWidget(QFrame):
@@ -351,7 +451,10 @@ class BottomDockWidget(QFrame):
 
     def _status(self) -> None:
         state = self.tutor.status
-        self.badge.setText(state.value)
+        active = self.tutor.limits.enabled
+        label = state.value if active else "Desactivado"
+        self.badge.setText(label)
         self.badge.setToolTip(self.tutor.notice)
-        self.badge.setAccessibleName(f"Tutor IA. {state.value}")
-        self.badge.setStyleSheet(f"color: {_COLORS[state]}; font-size: 10px; font-weight: 700;")
+        self.badge.setAccessibleName(f"Tutor IA. {label}")
+        self.badge.setProperty("state", state.name if active else "DISABLED")
+        refresh_style(self.badge)

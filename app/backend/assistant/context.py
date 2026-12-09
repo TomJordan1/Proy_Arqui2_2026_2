@@ -36,7 +36,7 @@ class KnowledgeBase:
                 f"{spec.mnemonic} {spec.syntax}\n{spec.description}"
             )
         self.catalogue = "\n".join(
-            f"{spec.mnemonic} {spec.syntax} ({spec.format}): {spec.description}"
+            f"{spec.mnemonic} {spec.syntax} ({spec.format})"
             for spec in INSTRUCTION_CATALOG.values()
         )
 
@@ -57,17 +57,27 @@ class KnowledgeBase:
 
 class ContextManager:
     @staticmethod
-    def compact(view: SimulationView) -> dict:
-        start = max(0, view.visual_pc // 4 - 5)
-        if len(view.listing.rows) <= 12:
-            start = 0
+    def compact(view: SimulationView, question: str = "") -> dict:
+        focus_pc = view.trace.pc_before if view.trace else view.visual_pc
+        start = max(0, min(focus_pc // 4 - 1, len(view.listing.rows) - 3))
+        operands = view.trace.instruction.assembly if view.trace else (
+            view.listing.rows[focus_pc // 4].assembly if 0 <= focus_pc // 4 < len(view.listing.rows) else "")
+        register_terms = re.compile(r"\bx([0-9]|[12][0-9]|3[01])\b", re.I)
+        indices = tuple(dict.fromkeys(map(int, register_terms.findall(question + "\n" + operands))))[:8]
+        addresses = [int(text, 16) for text in re.findall(r"\b0x[0-9a-f]{1,8}\b", question, re.I)]
+        if view.trace and view.trace.mem_access:
+            addresses.append(view.trace.mem_access.address)
+        if "memori" in question.casefold() or "dmem" in question.casefold():
+            addresses += [int(text) for text in re.findall(r"\b[45]\d{3}\b", question)]
+            if not addresses:
+                addresses.extend(DATA_BASE + i for i in range(0, DATA_SIZE, 4)
+                                 if view.snapshot.memory[i:i + 4] != b"\0\0\0\0")
         memory = {}
-        for i in range(0, DATA_SIZE, 4):
-            value = int.from_bytes(view.snapshot.memory[i:i + 4], "little")
-            if value:
-                memory[f"0x{DATA_BASE + i:04X}"] = value
-                if len(memory) == 16:
-                    break
+        for address in dict.fromkeys(address & ~3 for address in addresses if DATA_BASE <= address < DATA_BASE + DATA_SIZE):
+            i = address - DATA_BASE
+            memory[f"0x{address:04X}"] = int.from_bytes(view.snapshot.memory[i:i + 4], "little")
+            if len(memory) == 4:
+                break
         return {
             "estado": view.state.value,
             "version": view.snapshot.program_version,
@@ -76,10 +86,10 @@ class ContextManager:
             "fase": _PHASES[view.phase_index] if 0 <= view.phase_index < 4 else None,
             "pc_visible": f"0x{view.visual_pc:04X}",
             "pc_confirmado_en_esta_traza": f"0x{view.snapshot.pc:04X}",
-            "registros_no_nulos": {f"x{i}": value for i, value in enumerate(view.snapshot.registers) if value},
-            "memoria_no_nula": memory,
+            "registros_relevantes": {f"x{i}": view.snapshot.registers[i] for i in indices},
+            "memoria_relevante": memory,
             "programa": {"total_fichas": len(view.draft.tiles), "desde_ficha": start,
-                         "filas": [ContextManager.row(row) for row in view.listing.rows[start:start + 12]]},
+                         "filas": [ContextManager.row(row) for row in view.listing.rows[start:start + 3]]},
             "traza": ContextManager.trace(view.trace, view.phase_index) if view.trace else None,
             "diagnostico": asdict(view.diagnostic) if view.diagnostic else (
                 asdict(view.listing.diagnostics[0]) if view.listing.diagnostics else None),

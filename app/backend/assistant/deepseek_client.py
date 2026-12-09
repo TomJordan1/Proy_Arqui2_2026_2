@@ -5,6 +5,8 @@ import json
 from PySide6.QtCore import QByteArray, QObject, QTimer, Qt, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
+from app.backend.assistant.stream import SseCompletion
+
 MODEL = "deepseek-flash"
 API_BASE = "https://api.deepseek.com"
 TIMEOUT_MS = 15_000
@@ -41,11 +43,14 @@ class _Request:
     number: int
     reply: QNetworkReply
     body: bytearray = field(default_factory=bytearray)
+    stream: SseCompletion | None = None
+    received: int = 0
 
 
 class DeepSeekClient(QObject):
     completed = Signal(int, object)
     failed = Signal(int, object)
+    progress = Signal(int, str)
 
     def __init__(self, parent: QObject | None = None, *, network: QNetworkAccessManager | None = None,
                  timeout_ms: int = TIMEOUT_MS):
@@ -59,12 +64,12 @@ class DeepSeekClient(QObject):
 
     def post_chat(self, key: str, payload: dict) -> int:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
-        return self._send("chat", key, body)
+        return self._send("chat", key, body, stream=payload.get("stream") is True)
 
     def get_balance(self, key: str) -> int:
         return self._send("balance", key)
 
-    def _send(self, endpoint: str, key: str, body: bytes | None = None) -> int:
+    def _send(self, endpoint: str, key: str, body: bytes | None = None, *, stream: bool = False) -> int:
         if self._pending is not None:
             raise RuntimeError("Hay una solicitud de DeepSeek en curso.")
         request = QNetworkRequest(QUrl(API_BASE + _ENDPOINTS[endpoint]))
@@ -73,7 +78,7 @@ class DeepSeekClient(QObject):
                           _ATTR.AuthenticationReuseAttribute):
             request.setAttribute(attribute, QNetworkRequest.LoadControl.Manual)
         request.setRawHeader(b"Authorization", b"Bearer " + key.encode("ascii"))
-        request.setRawHeader(b"Accept", b"application/json")
+        request.setRawHeader(b"Accept", b"text/event-stream" if stream else b"application/json")
         if body is not None:
             request.setRawHeader(b"Content-Type", b"application/json; charset=utf-8")
             reply = self._network.post(request, QByteArray(body))
@@ -81,7 +86,7 @@ class DeepSeekClient(QObject):
             reply = self._network.get(request)
         self._serial += 1
         number = self._serial
-        self._pending = _Request(number, reply)
+        self._pending = _Request(number, reply, stream=SseCompletion() if stream else None)
         reply.readyRead.connect(lambda: self._consume(number))
         reply.finished.connect(lambda: self._finish(number))
         self._timer.start(self._timeout_ms)
@@ -93,12 +98,24 @@ class DeepSeekClient(QObject):
         pending = self._pending
         if pending is None or pending.number != number:
             return False
-        if pending.reply.bytesAvailable() > _MAX_RESPONSE - len(pending.body):
+        available = pending.reply.bytesAvailable()
+        if available > _MAX_RESPONSE - pending.received:
             self._fail(number, INVALID)
             return False
-        if pending.reply.bytesAvailable():
-            pending.body.extend(bytes(pending.reply.readAll()))
-        return True
+        if available:
+            incoming = bytes(pending.reply.readAll())
+            pending.received += len(incoming)
+            if pending.stream is not None and pending.reply.attribute(_ATTR.HttpStatusCodeAttribute) == 200:
+                try:
+                    text = pending.stream.feed(incoming)
+                except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError):
+                    self._fail(number, INVALID)
+                    return False
+                if text:
+                    self.progress.emit(number, text)
+            else:
+                pending.body.extend(incoming)
+        return self._pending is pending
 
     def _finish(self, number: int) -> None:
         if not self._consume(number):
@@ -114,10 +131,10 @@ class DeepSeekClient(QObject):
             self._fail(number, _OFFLINE)
         else:
             try:
-                payload = json.loads(pending.body)
+                payload = pending.stream.finish() if pending.stream is not None else json.loads(pending.body)
                 if not isinstance(payload, dict):
                     raise ValueError()
-            except (ValueError, UnicodeError, RecursionError):
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError):
                 self._fail(number, INVALID)
                 return
             self._retire()

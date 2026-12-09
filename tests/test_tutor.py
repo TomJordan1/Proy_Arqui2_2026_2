@@ -1,10 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 
 import pytest
 from PySide6.QtCore import QObject, Signal
 
 from app.backend.assistant.controller import AssistantController
+from app.backend.assistant.context import compact_json
 from app.backend.assistant.credentials import CredentialStore
 from app.backend.assistant.deepseek_client import ApiFailure, MODEL
 from app.backend.assistant.response_parser import ProtocolError, ResponseParser
@@ -26,6 +27,7 @@ class Call:
 class MockDeepSeek(QObject):
     completed = Signal(int, object)
     failed = Signal(int, object)
+    progress = Signal(int, str)
 
     def __init__(self):
         super().__init__()
@@ -58,7 +60,8 @@ class MockDeepSeek(QObject):
 
 
 def answer(text):
-    return {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}]}
+    return {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}],
+            "usage": {"prompt_tokens": 240, "completion_tokens": 24, "total_tokens": 264}}
 
 
 def call_tool(name, data, call_id="call_1"):
@@ -163,13 +166,13 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     assert payload["model"] == MODEL and payload["thinking"]["type"] == "disabled"
     assert payload["tool_choice"]["function"]["name"] == DETAIL
     text = payload["messages"][-1]["content"]
-    assert '"fase":"ID"' in text and '"pc_visible":"0x0000"' in text and '"memoria_no_nula":{}' in text
-    assert '"registros_no_nulos":{"x1":7}' in text
+    assert '"fase":"ID"' in text and '"pc_visible":"0x0000"' in text and '"memoria_relevante":{}' in text
+    assert '"registros_relevantes":{"x1":7,"x0":0}' in text
     session.step_phase()
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "historial", "params": {"last_n": 8}}),
                               call_tool(DETAIL, {"scope": "memoria", "params": {"start": 4100, "words": 1}}, "c2")))
     followup = client.calls[-1].payload
-    assert followup["tool_choice"] == "none"
+    assert "tools" not in followup
     assert [m["tool_call_id"] for m in followup["messages"][-2:]] == ["call_1", "c2"]
     recent, memory = [json.loads(m["content"]) for m in followup["messages"][-2:]]
     assert [item["paso"] for item in recent["historial"]] == [1]
@@ -187,7 +190,7 @@ def test_two_tool_calls_is_a_hard_limit_within_one_turn(tutor_fixture):
     tutor.ask("Dame detalle del PC")
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c1")))
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c2")))
-    assert len(client.calls) == 3 and client.calls[-1].payload["tool_choice"] == "none"
+    assert len(client.calls) == 3 and "tools" not in client.calls[-1].payload
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c3")))
     assert tutor.status == TutorStatus.ERROR and len(client.calls) == 3
 
@@ -255,6 +258,51 @@ def test_history_sends_six_prior_turns_at_most(tutor_fixture):
     sent = client.calls[-1].payload["messages"]
     assert len(sent) == 14 and sent[1]["content"] == "Explica los registros 3"
     assert len(tutor.transcript) == 19
+
+
+def test_budget_blocks_followup_and_clearing_chat_keeps_charges(tutor_fixture):
+    tutor, session, client, store = tutor_fixture
+    assert tutor.configure(TEST_KEY, False)
+    assert tutor.configure_limits(replace(tutor.limits, daily_tokens=4200, output_tokens=256))
+    assert tutor.ask("Interpreta la captura actual", preferred=DETAIL)
+    payload = client.calls[-1].payload
+    assert payload["max_tokens"] == 256
+    assert len(compact_json(payload).encode("utf-8")) < tutor.limits.input_tokens
+    result = tool_calls(call_tool(DETAIL, {"scope": "estado"}))
+    result["usage"] = {"prompt_tokens": 4000, "completion_tokens": 70, "total_tokens": 4070}
+    client.respond(result)
+    assert not tutor.busy and len(client.calls) == 1
+    assert "presupuesto diario" in tutor.notice
+    assert tutor.daily_usage.total == 4070 == tutor.session_usage.total
+    tutor.new_conversation()
+    assert tutor.transcript == () and tutor.daily_usage.total == 4070
+    restarted = AssistantController(SimulationFacade(session), MockDeepSeek(), store)
+    assert restarted.daily_usage.total == 4070 and restarted.session_usage.total == 0
+    assert TEST_KEY not in store.path.with_name("deepseek-usage.json").read_text(encoding="utf-8")
+
+
+def test_retry_dedup_cancel_and_disable_stay_within_limits(tutor_fixture):
+    tutor, _, client, _ = tutor_fixture
+    assert tutor.configure(TEST_KEY, False)
+    assert tutor.configure_limits(replace(tutor.limits, model_calls=2))
+    question = "Compara la ejecución con el punto de partida"
+    assert tutor.ask(question)
+    assert not tutor.ask(question)
+    client.fault("service")
+    assert tutor.busy and len(client.calls) == 2
+    assert "tools" not in client.calls[-1].payload
+    client.respond(answer("La captura muestra el punto de partida."))
+    assert not tutor.ask(question) and len(client.calls) == 2
+    assert tutor.session_usage.requests == 2 and tutor.session_usage.estimated == 1
+    assert tutor.ask("Describe la salida de la instrucción actual")
+    tutor.new_conversation()
+    assert tutor.session_usage.requests == 3 and tutor.session_usage.estimated == 2
+    assert tutor.configure_limits(replace(tutor.limits, input_tokens=4096, enabled=False))
+    assert not tutor.verify_balance() and not tutor.ask(question)
+    assert tutor.ask("¿Qué hace ADDI?") and len(client.calls) == 3
+    assert tutor.configure_limits(replace(tutor.limits, enabled=True))
+    assert not tutor.ask("😀" * 800)
+    assert len(client.calls) == 3 and "límites configurados" in tutor.notice
 
 
 def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):
