@@ -5,7 +5,6 @@
   <img src="https://img.shields.io/static/v1?label=Python&message=3.11&color=3776AB&style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11" />
   <img src="https://img.shields.io/static/v1?label=PySide6&message=Qt6&color=41CD52&style=for-the-badge&logo=qt&logoColor=white" alt="PySide6 Qt6" />
   <img src="https://img.shields.io/static/v1?label=RISC-V&message=RV32I&color=283272&style=for-the-badge&logo=riscv&logoColor=white" alt="RISC-V RV32I" />
-  <img src="https://img.shields.io/static/v1?label=Tutor+IA&message=DeepSeek+BYOK&color=4F46E5&style=for-the-badge" alt="Tutor IA DeepSeek BYOK" />
   <img src="https://img.shields.io/static/v1?label=Pytest&message=Testing&color=0A9EDC&style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest" />
   <img src="https://img.shields.io/static/v1?label=PyInstaller&message=Windows+EXE&color=1E293B&style=for-the-badge" alt="PyInstaller" />
   <img src="https://img.shields.io/static/v1?label=Core&message=Offline-First&color=059669&style=for-the-badge" alt="Offline-First" />
