@@ -1,6 +1,8 @@
-# TIKU — Tiny Instructions, Knowledge Unlocked
+<h1 align="center"> <strong> TIKU </strong> </h1> 
+<h3 align="center"> Tiny Instructions, Knowledge Unlocked </h3>
+<hr>
 
-Simulador educativo de procesador **RISC-V (RV32I)** en escritorio (**Python 3 + PySide6**), diseñado bajo un paradigma híbrido de fichas arrastrables y ensamblador sincronizado, con datapath planar sin cruces, animación de paquetes por fase (`IF -> ID -> EX·MEM -> WB`), guía pedagógica 100 % offline y empaquetado portable en `.exe`.
+Simulador educativo de procesador RISC-V (RV32I) en escritorio (Python 3 + PySide6), diseñado bajo un paradigma híbrido de fichas arrastrables y ensamblador sincronizado, con datapath planar sin cruces, animación de paquetes por fase (`IF -> ID -> EX·MEM -> WB`), guía pedagógica 100 % offline y empaquetado portable en `.exe`.
 
 ## Características principales
 
@@ -9,6 +11,16 @@ Simulador educativo de procesador **RISC-V (RV32I)** en escritorio (**Python 3 +
 - **Datapath interactivo planar (`960x356`):** 8 bloques clicables, 4 señales LED (`RegW`, `MemR`, `MemW`, `Br/J`), 15 buses ortogonales sin cruces, zoom (`100%–260%`), pan, pantalla completa e inspector en vivo.
 - **Modo paso a paso determinista y offline:** avance fase por fase con `PC` sincronizado en Fase 4 (`WB`), tarjeta flotante arrastrable de explicación sin emojis y retroalimentación sonora procedural.
 - **Paneles de inspección ampliables:** vista de registros y memoria en `Hex / Dec / Bin` con modo `Ampliar`, además de soporte opcional para Tutor IA bajo aislamiento de datos (`RN-13`).
+
+## Equipo — Arquitectura del Computador II (Grupo 1)
+
+Universidad Nacional de Ingeniería (UNI) - FIIS - Docente: Jorge Zenon Leiva Povis.
+
+- Tom Jordan Pérez López
+- Ricardo Gaspar Reyes Campos
+- Jonathan Gadiel Leon Cruz
+- José Antonio Arredondo Tomairo
+- Zhaid Genaro Candia Usca
 
 ## Estructura del repositorio
 
@@ -105,13 +117,3 @@ Antes de modificar lógica o interfaz, consulta la documentación vigente en `do
 | `docs/contrato_de_arquitectura_y_api_interna_v1_6.md` | Fronteras de paquetes, catálogo RV32I, DTOs inmutables y máquina de estados. |
 | `docs/design_md_v2_1.md` | Sistema de diseño, paleta, tipografía, geometría del datapath y físicas. |
 | `docs/identidad_visual_ux_e_interfaz_v1_5.md` | Identidad visual, iconografía sobria sin emojis y flujos UX. |
-
-## Equipo — Arquitectura del Computador II (Grupo 1)
-
-Universidad Nacional de Ingeniería (UNI) · FIIS · Docente: Jorge Zenon Leiva Povis.
-
-- Tom Jordan Pérez López
-- Ricardo Gaspar Reyes Campos
-- Jonathan Gadiel Leon Cruz
-- José Antonio Arredondo Tomairo
-- Zhaid Genaro Candia Usca
