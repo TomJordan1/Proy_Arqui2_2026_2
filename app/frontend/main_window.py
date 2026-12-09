@@ -17,7 +17,9 @@ from app.backend.contracts import (
 from app.backend.session.session_manager import SessionManager
 from app.frontend.audio.engine import ProceduralAudioEngine
 from app.frontend.datapath.view import DatapathView
-from app.frontend.editor.interaction import HoldButton, TileDragController, WorkspaceCleanController
+from app.frontend.editor.interaction import (
+    HoldButton, ParticleOverlay, TileDragController, WorkspaceCleanController, animate_tile_land,
+)
 from app.frontend.editor.listing import AssemblyView
 from app.frontend.editor.tiles import TileTrack, Toolbox
 from app.frontend.editor.tutor_panel import BottomDockWidget
@@ -101,13 +103,15 @@ class MainWindow(QMainWindow):
         self.popover = BlockInspectorPopover(self.root)
         self.toast = Toast(self.root)
         self.toast.undo_requested.connect(self._undo)
+        self.particles = ParticleOverlay(self.root)
         self.datapath.inspect_requested.connect(self._inspect)
         self.datapath.panned.connect(self._place_inspector)
         self.cleaner = WorkspaceCleanController(self.root, self.track, self.clear_all, self.eraser,
                                                self._erase_tile, self._clear_tiles, self.audio.play,
-                                               self.audio.stop, self._refresh_controls)
+                                               self.audio.stop, self._refresh_controls, self.particles)
         self.dragger = TileDragController(self.root, self.library, self.track, self._drop_tile,
-                                         self._return_tile, self.audio.play, self._drag_enabled)
+                                         self._return_tile, self.audio.play, self._drag_enabled, self.particles)
+        self.audio.triggered.connect(self._pulse_mute)
         self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self._esc_shortcut.activated.connect(self._escape)
         self._undo_shortcut = QShortcut(QKeySequence.StandardKey.Undo, self)
@@ -136,7 +140,11 @@ class MainWindow(QMainWindow):
         brand.addLayout(upper)
         brand.addWidget(QLabel("Tiny Instructions, Knowledge Unlocked", objectName="brandSubtitle"))
         row.addWidget(brand_host)
-        row.addSpacing(9)
+        row.addSpacing(4)
+        divider = QLabel(objectName="headerDivider")
+        divider.setFixedSize(1, 22)
+        row.addWidget(divider)
+        row.addSpacing(4)
         self.programs = QComboBox(objectName="programSelector")
         self.programs.setAccessibleName("Programa activo")
         self.programs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -161,10 +169,18 @@ class MainWindow(QMainWindow):
         row.addWidget(self.speed)
         self.status = QLabel(objectName="sessionState")
         row.addWidget(self.status)
-        self.mute = _button("Sonido", "mute", "Activar o silenciar el sonido")
+        self._vol_on = QIcon(str(resource_path("public/icons/volume-on.svg")))
+        self._vol_off = QIcon(str(resource_path("public/icons/volume-off.svg")))
+        self.mute = _button("", "mute", "Activar o silenciar sonidos táctiles")
+        self.mute.setAccessibleName("Sonido")
         self.mute.setCheckable(True)
+        self.mute.setFixedSize(32, 28)
+        self.mute.setIconSize(QSize(16, 16))
         self.mute.setChecked(not self.audio.muted)
+        self.mute.setIcon(self._vol_on if not self.audio.muted else self._vol_off)
         self.mute.toggled.connect(self._mute)
+        self._mute_pulse_timer = QTimer(self, singleShot=True)
+        self._mute_pulse_timer.timeout.connect(self._end_mute_pulse)
         row.addWidget(self.mute)
         return bar
 
@@ -191,7 +207,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.prepare)
         row.addWidget(self.show_clean)
         layout.addWidget(bar)
-        self.clean_bar = QFrame(objectName="surfaceBar")
+        self.clean_bar = QFrame(objectName="cleanBar")
         clean_row = _line(self.clean_bar, (7, 3, 7, 3), 4)
         self.eraser_hint = QLabel("Pulsa o barre sobre las fichas", objectName="eraserHint")
         clean_row.addWidget(self.eraser_hint, 1)
@@ -237,12 +253,16 @@ class MainWindow(QMainWindow):
         bars.setContentsMargins(8, 5, 8, 5)
         bars.setSpacing(4)
         stages = QHBoxLayout()
-        stages.setSpacing(4)
-        stages.addWidget(QLabel("●  PROCESADOR RV32I", objectName="lightTitle"))
+        stages.setSpacing(5)
+        proc_dot = QLabel(objectName="procDot")
+        proc_dot.setFixedSize(9, 9)
+        stages.addWidget(proc_dot)
+        stages.addWidget(QLabel("PROCESADOR RV32I", objectName="lightTitle"))
+        stages.addSpacing(4)
         self.phase_buttons = []
         for index, name in enumerate(_PHASE_LABELS):
             button = _button(name, f"phase{index}", f"Inspeccionar fase {name[3:]}")
-            button.setStyleSheet("font-size: 11px; padding: 3px 5px;")
+            button.setStyleSheet("font-size: 11px; padding: 3px 7px;")
             button.setCheckable(True)
             button.clicked.connect(lambda checked=False, index=index: self._manual_phase(index))
             stages.addWidget(button)
@@ -250,8 +270,8 @@ class MainWindow(QMainWindow):
         stages.addStretch()
         bars.addLayout(stages)
         controls = QHBoxLayout()
-        controls.setSpacing(4)
-        self.guide_switch = _button("Guía", "guideSwitch", "Mostrar u ocultar la guía local")
+        controls.setSpacing(6)
+        self.guide_switch = _button("●  Guía", "guideSwitch", "Mostrar u ocultar la guía local")
         self.guide_switch.setCheckable(True)
         self.guide_switch.setChecked(True)
         self.guide_switch.toggled.connect(self._refresh_guide)
@@ -259,9 +279,15 @@ class MainWindow(QMainWindow):
         self.zoom_out = _button("−", "zoomOut", "Alejar diagrama")
         self.zoom_reset = _button("100%", "zoomReset", "Restablecer zoom al 100 %")
         self.zoom_in = _button("+", "zoomIn", "Acercar diagrama")
+        zoom_group = QHBoxLayout()
+        zoom_group.setContentsMargins(0, 0, 0, 0)
+        zoom_group.setSpacing(0)
+        for button in (self.zoom_out, self.zoom_reset, self.zoom_in):
+            zoom_group.addWidget(button)
+        controls.addLayout(zoom_group)
         self.fullscreen = _button("⤢", "fullscreen", "Ver procesador a pantalla completa (Esc para salir)")
         self.replay = _button("↻ Reproducir fases", "replay")
-        for button in (self.zoom_out, self.zoom_reset, self.zoom_in, self.fullscreen, self.replay):
+        for button in (self.fullscreen, self.replay):
             controls.addWidget(button)
         controls.addStretch()
         bars.addLayout(controls)
@@ -283,7 +309,7 @@ class MainWindow(QMainWindow):
     def _create_dock(self) -> QFrame:
         dock = QFrame(objectName="dock")
         dock.setFixedHeight(56)
-        row = _line(dock, (12, 6, 12, 6), 7)
+        row = _line(dock, (12, 7, 12, 7), 8)
         self.reset = _button("↺ Reiniciar", "reset")
         self.reset.clicked.connect(self._reset)
         self.run = _button("▶ Ejecutar", "run")
@@ -292,21 +318,34 @@ class MainWindow(QMainWindow):
         self.step.clicked.connect(self._step)
         for button in (self.reset, self.run, self.step):
             row.addWidget(button)
-        self.pc_value = QLabel("PC  0x0000", objectName="pcValue")
+
+        pc_pill = QFrame(objectName="pcPill")
+        pc_row = _line(pc_pill, (10, 4, 10, 4), 6)
+        pc_tag = QLabel("PC", objectName="lightQuiet")
+        pc_tag.setStyleSheet("font-family: 'Consolas'; font-size: 11px; font-weight: bold; color: #94A3B8;")
+        self.pc_value = QLabel("0x0000 → 0x0000", objectName="pcValue")
         self.pc_value.setAccessibleName("Contador de programa")
-        row.addWidget(self.pc_value)
+        pc_row.addWidget(pc_tag)
+        pc_row.addWidget(self.pc_value)
+        row.addWidget(pc_pill)
+
+        feedback_pill = QFrame(objectName="feedbackPill")
+        fb_row = _line(feedback_pill, (10, 4, 8, 4), 7)
+        fb_dot = QLabel("●", objectName="feedbackDot")
         self.explanation = QLabel(objectName="lightQuiet")
-        self.explanation.setWordWrap(True)
+        self.explanation.setWordWrap(False)
         self.explanation.setMinimumWidth(160)
-        row.addWidget(self.explanation, 1)
         self.history_back = _button("‹", "historyBack", "Inspeccionar el paso anterior del historial")
         self.history_back.clicked.connect(lambda: self._history(-1))
+        self.history_label = QLabel("Paso 0 / 0", objectName="historyCounter")
         self.history_next = _button("›", "historyNext", "Inspeccionar el paso siguiente del historial")
         self.history_next.clicked.connect(lambda: self._history(1))
-        self.history_label = QLabel("Paso 0 / 0", objectName="lightQuiet")
-        row.addWidget(self.history_back)
-        row.addWidget(self.history_label)
-        row.addWidget(self.history_next)
+        fb_row.addWidget(fb_dot)
+        fb_row.addWidget(self.explanation, 1)
+        fb_row.addWidget(self.history_back)
+        fb_row.addWidget(self.history_label)
+        fb_row.addWidget(self.history_next)
+        row.addWidget(feedback_pill, 1)
         return dock
 
     def _refresh_programs(self) -> None:
@@ -447,8 +486,11 @@ class MainWindow(QMainWindow):
     def _add_tile(self, mnemonic: Mnemonic) -> None:
         self.audio.unlock()
         self.cleaner.set_eraser_mode(False)
-        if self._drag_enabled() and self._drop_tile(mnemonic, None, len(self.track.rows)) is not None:
-            self.audio.play("snap")
+        if self._drag_enabled():
+            slot = self._drop_tile(mnemonic, None, len(self.track.rows))
+            if slot is not None:
+                self.audio.play("snap")
+                animate_tile_land(self.root, self.track, slot, self.particles)
 
     def _edit_tile(self, index: int, tile: TileNode) -> None:
         tiles = list(self.session.draft.tiles)
@@ -460,7 +502,10 @@ class MainWindow(QMainWindow):
         if self._drag_enabled() and 0 <= index + delta < len(self.track.tiles):
             slot = index - 1 if delta < 0 else index + 2
             new_index = self._drop_tile(self.track.tiles[index].mnemonic, index, slot)
-            self.track.rows[new_index].grip.setFocus()
+            self.audio.play("snap")
+            if new_index is not None:
+                animate_tile_land(self.root, self.track, new_index, self.particles)
+                self.track.rows[new_index].grip.setFocus()
 
     def _erase_tile(self, index: int, record: bool) -> None:
         tiles = self.session.draft.tiles
@@ -526,6 +571,18 @@ class MainWindow(QMainWindow):
         self.cleaner.set_eraser_mode(False)
         self._step_mode = True
         self.session.step_phase()
+        self._play_phase_sound()
+
+    def _play_phase_sound(self) -> None:
+        trace, phase = self.session.current_trace, self.session.phase_index
+        if trace is None or phase < 0:
+            return
+        if phase == 2 and (trace.signals.mem_read or trace.signals.mem_write):
+            self.audio.play("phase2_mem")
+        elif phase == 3 and trace.signals.branch_jump:
+            self.audio.play("phase3_branch")
+        else:
+            self.audio.play(f"phase{phase}")
 
     def _run_toggle(self) -> None:
         self.audio.unlock()
@@ -545,6 +602,7 @@ class MainWindow(QMainWindow):
     def _manual_phase(self, index: int) -> None:
         self.replay_timer.stop()
         self.session.show_phase(index)
+        self._play_phase_sound()
 
     def _replay(self) -> None:
         if self.session.current_trace is not None:
@@ -576,7 +634,16 @@ class MainWindow(QMainWindow):
 
     def _mute(self, enabled: bool) -> None:
         self.audio.set_muted(not enabled)
-        self.mute.setText("Sonido" if enabled else "Silencio")
+        self.mute.setIcon(self._vol_on if enabled else self._vol_off)
+
+    def _pulse_mute(self) -> None:
+        self.mute.setProperty("soundPop", True)
+        refresh_style(self.mute)
+        self._mute_pulse_timer.start(200)
+
+    def _end_mute_pulse(self) -> None:
+        self.mute.setProperty("soundPop", False)
+        refresh_style(self.mute)
 
     def _hide_guide(self) -> None:
         self._step_mode = False
@@ -674,6 +741,9 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not locked)
         self.delete.setVisible(self.program_id in self._saved)
         self.eraser_hint.setText("Pulsa o barre sobre las fichas" if self.cleaner.eraser else "Mantén para limpiar todo")
+        if self.clean_bar.property("eraser") != self.cleaner.eraser:
+            self.clean_bar.setProperty("eraser", self.cleaner.eraser)
+            refresh_style(self.clean_bar)
         self.clear_all.setEnabled(not locked and bool(self.track.rows))
         self.undo.setEnabled(not locked and self.session.can_undo)
         self.step.setEnabled(self.session.can_step and not self.cleaner.busy)
@@ -720,7 +790,8 @@ class MainWindow(QMainWindow):
         if diagnostic:
             self.diagnostic_label.setText(diagnostic.code)
             self.diagnostic_label.setToolTip(diagnostic.message)
-        self.pc_value.setText(f"PC  0x{pc:04X}")
+        next_pc = trace.pc_after if trace else pc
+        self.pc_value.setText(f"0x{pc:04X} → 0x{next_pc:04X}")
         self.pc_value.setToolTip(f"Origen 0x{trace.pc_before:04X} → destino 0x{trace.pc_after:04X}" if trace else "")
         written = phase == 3
         if self.pc_value.property("written") != written:
@@ -747,6 +818,10 @@ class MainWindow(QMainWindow):
         self.explanation.setToolTip(message)
         for index, button in enumerate(self.phase_buttons):
             button.setChecked(index == phase)
+            p_state = "active" if index == phase else ("done" if phase > index else "idle")
+            if button.property("phaseState") != p_state:
+                button.setProperty("phaseState", p_state)
+                refresh_style(button)
         step, total = self.session.history_position
         self.history_label.setText(f"Paso {step} / {total}")
         if follow and (pc, executed) != self._last_visual:
@@ -766,6 +841,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self, self._place_guide)
             self.toast.place()
             self._place_inspector()
+            self.particles.setGeometry(self.root.rect())
         return False
 
     def showEvent(self, event) -> None:

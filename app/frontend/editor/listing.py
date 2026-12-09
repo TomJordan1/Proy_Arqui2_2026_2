@@ -31,9 +31,20 @@ class ListingModel(QAbstractTableModel):
             if row.pc == self.invalid:
                 return QColor("#713348")
             if row.pc == self.active:
-                return QColor("#21496A")
+                return QColor("#1E3A8A")
             if row.pc == self.executed:
-                return QColor("#24424A")
+                return QColor("#164E63")
+        elif role == Qt.ItemDataRole.ForegroundRole:
+            col = index.column()
+            if row.pc == self.active:
+                return QColor("#7DD3FC" if col == 1 else "#FFFFFF")
+            if col == 0:
+                return QColor("#64748B")
+            if col == 1:
+                return QColor("#94A3B8")
+            if col == 3:
+                return QColor("#94A3B8")
+            return QColor("#F1F5F9")
         elif role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             text = " ".join(f"{label}:" for label in row.labels)
             instruction = f"{text} {row.assembly}".strip()
