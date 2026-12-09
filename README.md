@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Windows-64--bit-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 64-bit">
 </p>
 
-Simulador educativo de escritorio desarrollado para **Arquitectura del Computador II** en la Universidad Nacional de Ingeniería (FIIS). Permite construir programas con **18 instrucciones RV32I**, inspeccionar su palabra de máquina de 32 bits y recorrer visualmente el efecto de cada fase de ejecución sobre el **PC**, el banco de registros y la memoria de datos. Su experiencia de usuario está diseñada y optimizada para asemejarse a **Super Mario Maker**, con fichas vivas, microinteracciones táctiles, animaciones físicas y audio procedural. **TIKU 1.1** integra además un **Tutor IA** opcional conectado a DeepSeek mediante clave propia del usuario (BYOK).
+Permite construir programas con **18 instrucciones RV32I**, inspeccionar su palabra de máquina de 32 bits y recorrer visualmente el efecto de cada fase de ejecución sobre el **PC**, el banco de registros y la memoria de datos. Su experiencia de usuario está diseñada y optimizada para asemejarse a **Super Mario Maker**, con fichas vivas, microinteracciones táctiles, animaciones físicas y audio procedural. **TIKU 1.1** integra además un **Tutor IA** opcional conectado a DeepSeek mediante clave propia del usuario (BYOK).
 
 ## 👥 Equipo
 
