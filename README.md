@@ -2,9 +2,25 @@
 
 **Tiny Instructions, Knowledge Unlocked** es un simulador educativo de escritorio para Arquitectura del Computador II. Permite construir programas con 18 instrucciones RV32I, leer su palabra de máquina y recorrer el efecto de cada fase sobre el PC, los registros y la memoria. El Tutor IA de TIKU 1.1 se integra con DeepSeek mediante una clave del usuario.
 
-## Ejecutar en Windows
+## Instalar desde el ZIP de GitHub
 
-Abre `dist/TIKU.exe` desde la entrega local en Windows de 64 bits. El paquete incluye Python, Qt y los recursos. La simulación, los ejemplos, la guía, los inspectores, el audio y la referencia de instrucciones funcionan sin Internet. La [guía de uso en PDF](docs/Guia_de_Uso_TIKU.pdf) también cubre la instalación y la solución de problemas.
+1. Para obtener TIKU 1.1, abre `main` y elige **Code → Download ZIP**. En Windows, selecciona **Extraer todo** y entra en la carpeta que contiene `scripts` y `requirements.txt`. [Repositorio en main](https://github.com/TomJordan1/Proy_Arqui2_2026_2/tree/main) · [Descarga directa del ZIP](https://github.com/TomJordan1/Proy_Arqui2_2026_2/archive/refs/heads/main.zip)
+2. Usa Windows 10 (1809 o posterior) o Windows 11 de 64 bits. Instala CPython **3.12.10 x64** con **Windows installer (64-bit)**. Conserva `pip` y el lanzador `py`. Puedes usar una instalación existente de CPython 3.12 x64. [Descarga oficial de Python](https://www.python.org/downloads/release/python-31210/#files)
+3. Desde el Explorador, escribe `powershell` en la barra de direcciones de la carpeta extraída y pulsa **Entrar**. Ejecuta los comandos uno a uno. `Test-Path` debe devolver `True`. El script crea `.venv` e instala las dependencias desde PyPI.
+
+~~~powershell
+Test-Path .\scripts\tiku.ps1
+py -3.12 --version
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion compilar
+Get-Item .\dist\TIKU.exe
+~~~
+
+`requirements.txt` fija PySide6 Essentials y Addons **6.12.1**, PyInstaller **6.22.3** y pytest **9.2.0**. PyInstaller empaqueta el intérprete, los recursos y los complementos de Qt de Windows, audio y red. El archivo `dist/TIKU.exe` se obtiene al compilar. La guía incluye la verificación de la arquitectura, una alternativa si falta el lanzador y soluciones de instalación. [Guía de instalación y uso en PDF](docs/Guia_de_Uso_TIKU.pdf)
+
+## Usar el simulador
+
+Abre `dist/TIKU.exe` con doble clic. La simulación, los ejemplos, la guía, los inspectores, el audio y la referencia de instrucciones funcionan sin Internet. Para verificar el primer arranque, pulsa **Ejecutar** y confirma `Finalizado`, `x3 = 12` y `PC = 0x000C`.
 
 1. Pulsa **Paso** para avanzar una fase, o **Ejecutar** para avanzar automáticamente. **Pausar** detiene el avance. En el ejemplo inicial, la tercera instrucción escribe `x3 = 12` y deja `PC = 0x000C` en Escritura.
 2. Elige un ejemplo o arma un programa con las fichas de la biblioteca. **Importar .s** convierte un archivo UTF-8 de hasta 64 KiB en fichas. Los registros, inmediatos y etiquetas se editan en la pista.
@@ -23,18 +39,17 @@ Usa **Tab** para recorrer controles, **Espacio** para activarlos y **Esc** para 
 
 Para una consulta conectada, TIKU envía a DeepSeek el mensaje y el contexto acotado del simulador que necesita para responder. Usa HTTPS y conserva hasta seis intercambios en las solicitudes. El envío es cancelable. El ensamblador local verifica las fichas, y la aplicación exige aprobación para sustituir el borrador. Si el servicio falla, consulta la guía por fases o escribe el nombre de una instrucción en el Tutor IA para ver la **Referencia local**. Los resultados con mocks y la comprobación real del tutor figuran en [Validación](docs/validacion.md).
 
-## Ejecutar, probar y compilar desde el código
+## Ejecutar desde el código y probar
 
-Instala Python 3.12 de 64 bits con el lanzador `py`. Abre PowerShell en la raíz del repositorio y ejecuta los comandos que necesites. La instalación inicial de dependencias requiere conexión a PyPI.
+Con las dependencias instaladas, ejecuta estos comandos desde la carpeta que contiene `scripts`.
 
 ~~~powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion ejecutar
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion probar
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion compilar
+.\.venv\Scripts\python.exe -m pip check
 ~~~
 
-El script usa `.venv`, admite `-Entorno` para un entorno existente y `-Python` para seleccionar el intérprete que lo crea. **Compilar** genera `dist/TIKU.exe` con PyInstaller. Para repetir las pruebas con el complemento nativo de Qt, define `$env:QT_QPA_PLATFORM = 'windows'` en PowerShell antes de usar **probar**.
+El script usa `.venv`, admite `-Entorno` para un entorno existente y `-Python` para seleccionar el intérprete que lo crea. Para repetir las pruebas con el complemento nativo de Qt, define `$env:QT_QPA_PLATFORM = 'windows'` en PowerShell antes de usar **probar**.
 
 ## Arquitectura y entregables
 
@@ -54,7 +69,7 @@ La documentación de referencia incluye la [SRS 0.8](docs/srs_simulador_rv32i_v0
 
 ## Colaboración
 
-Sincroniza `main` y crea una rama de trabajo desde ella. Para esta fase usa `feature/deepseek-tutor`. Ejecuta las pruebas y abre un pull request antes de integrar los cambios. Mantén `main` estable y usa commits descriptivos según las [convenciones del equipo](CONVENTIONS.md).
+Sincroniza `main` y crea una rama de trabajo desde ella. Ejecuta las pruebas y abre un pull request antes de integrar los cambios. Mantén `main` estable y usa commits descriptivos según las [convenciones del equipo](CONVENTIONS.md).
 
 ## Equipo
 
