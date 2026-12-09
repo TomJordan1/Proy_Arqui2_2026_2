@@ -1,0 +1,30 @@
+# Python y pruebas
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+*.egg-info/
+
+# Empaquetado e intermediarios
+/build/
+/dist/
+*.exe
+*.spec
+*.log
+*.tmp
+~$*
+Thumbs.db
+.DS_Store
+
+# Datos locales y configuración privada
+.env
+.env.*
+*.pem
+*.key
+programs/
+.vscode/
+.idea/

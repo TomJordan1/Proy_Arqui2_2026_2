@@ -1,0 +1,10 @@
+# Revisión 2026-12-08. Grupo 1 mantiene las versiones y vuelve a ejecutar la suite al actualizarlas.
+# Interfaz y audio. Qt for Python, LGPL-3.0/GPL/comercial. https://pypi.org/project/PySide6/
+# Se instalan los paquetes de Qt necesarios para Widgets y Multimedia.
+PySide6-Essentials==6.12.1
+PySide6-Addons==6.12.1
+# Pruebas. Licencia MIT. https://pypi.org/project/pytest/
+pytest==9.2.0
+# Empaquetado opcional. GPL-2.0 con excepción para el software empaquetado.
+# https://pypi.org/project/PyInstaller/
+pyinstaller==6.22.3
