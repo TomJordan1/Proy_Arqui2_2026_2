@@ -1,13 +1,22 @@
 """Animación local de transferencias por saltos causales."""
 from collections.abc import Callable
 
-from PySide6.QtCore import QEasingCurve, QObject, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene
 
 from app.backend.contracts import BlockId, BusTransfer
 
 _ROLE_COLORS = {"data": "#38BDF8", "ctrl": "#FB7185", "alu": "#34D399", "mem": "#FBBF24"}
+_PATH_SAMPLES = 64
+
+
+def _sample_path(path: QPainterPath) -> tuple[QPointF, ...]:
+    length = path.length()
+    return tuple(
+        path.pointAtPercent(path.percentAtLength((0.08 + 0.82 * (i / _PATH_SAMPLES)) * length))
+        for i in range(_PATH_SAMPLES + 1)
+    )
 
 
 class Packet(QGraphicsItem):
@@ -15,24 +24,31 @@ class Packet(QGraphicsItem):
         super().__init__()
         self.color = QColor(_ROLE_COLORS[transfer.role])
         self.font = QFont("Consolas")
-        self.font.setPixelSize(10)
+        self.font.setPixelSize(9)
         self.font.setBold(True)
-        self.text = QFontMetricsF(self.font).elidedText(transfer.label, Qt.TextElideMode.ElideRight, 54)
-        self.width = QFontMetricsF(self.font).horizontalAdvance(self.text) + 12
+        self.text = QFontMetricsF(self.font).elidedText(transfer.label, Qt.TextElideMode.ElideRight, 58)
+        self.width = max(34.0, QFontMetricsF(self.font).horizontalAdvance(self.text) + 12)
         self.setZValue(6)
+        self.setCacheMode(QGraphicsItem.CacheMode.ItemCoordinateCache)
         self.setToolTip(transfer.label)
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-self.width / 2 - 2, -8, self.width + 4, 16)
+        return QRectF(-self.width / 2 - 4, -12, self.width + 8, 24)
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(self.color, 1))
-        painter.setBrush(QBrush(QColor("#102032")))
-        painter.drawRoundedRect(QRectF(-self.width / 2, -6, self.width, 12), 6, 6)
+        halo = QColor(self.color)
+        halo.setAlpha(86)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(halo)
+        painter.drawRoundedRect(QRectF(-self.width / 2 - 2, -10, self.width + 4, 20), 10, 10)
+
+        painter.setPen(QPen(self.color, 1.9))
+        painter.setBrush(QBrush(QColor("#0F172A")))
+        painter.drawRoundedRect(QRectF(-self.width / 2, -8, self.width, 16), 8, 8)
         painter.setFont(self.font)
-        painter.setPen(self.color.lighter(150))
-        painter.drawText(round(-self.width / 2 + 6), 3, self.text)
+        painter.setPen(QColor("#FFFFFF"))
+        painter.drawText(QRectF(-self.width / 2, -8, self.width, 16), Qt.AlignmentFlag.AlignCenter, self.text)
 
 
 class PacketAnimator(QObject):
@@ -42,7 +58,7 @@ class PacketAnimator(QObject):
     ) -> None:
         super().__init__(parent)
         self.scene = scene
-        self.paths = paths
+        self.samples = {bus_id: _sample_path(path) for bus_id, path in paths.items()}
         self.sound = sound
         self.pulse = pulse
         self.animation = QVariantAnimation(self)
@@ -86,10 +102,19 @@ class PacketAnimator(QObject):
                     self.launched.add(index)
                     self.sound(f"launch:{transfer.sound_kind}")
                 packet.show()
-                path = self.paths[transfer.bus_id]
-                fraction = 0.08 + 0.82 * self.curve.valueForProgress(elapsed)
-                packet.setPos(path.pointAtPercent(path.percentAtLength(fraction * path.length())))
-                packet.setOpacity(min(1.0, 0.45 + elapsed * 5, 0.12 + 2.1 * (1 - elapsed)))
+                pts = self.samples[transfer.bus_id]
+                pos = self.curve.valueForProgress(elapsed) * _PATH_SAMPLES
+                idx = min(_PATH_SAMPLES - 1, int(pos))
+                frac = pos - idx
+                p0, p1 = pts[idx], pts[idx + 1]
+                packet.setPos(p0.x() + (p1.x() - p0.x()) * frac, p0.y() + (p1.y() - p0.y()) * frac)
+                if elapsed < 0.14:
+                    packet.setScale(0.72 + (elapsed / 0.14) * 0.28)
+                elif elapsed > 0.84:
+                    packet.setScale(1.0 - ((elapsed - 0.84) / 0.16) * 0.42)
+                else:
+                    packet.setScale(1.0)
+                packet.setOpacity(1.0 if elapsed <= 0.86 else max(0.0, 1.0 - (elapsed - 0.86) / 0.14))
             else:
                 packet.hide()
             if elapsed >= 0.985 and index not in self.arrived:
