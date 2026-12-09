@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="public/evidencias/07_deepseek_consulta.png" width="760" alt="Vista previa de TIKU, simulador educativo RV32I">
+  <img src="public/evidencias/v3_datapath.png" width="760" alt="TIKU V3 en la fase de escritura de la suma inicial">
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/Windows-64--bit-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 64-bit">
 </p>
 
-Permite construir programas con **18 instrucciones RV32I**, inspeccionar su palabra de máquina de 32 bits y recorrer visualmente el efecto de cada fase de ejecución sobre el **PC**, el banco de registros y la memoria de datos. Su experiencia de usuario está diseñada y optimizada para asemejarse a **Super Mario Maker**, con fichas vivas, microinteracciones táctiles, animaciones físicas y audio procedural. **TIKU 1.1** integra además un **Tutor IA** opcional conectado a DeepSeek mediante clave propia del usuario (BYOK).
+Permite construir programas con **18 instrucciones RV32I**, inspeccionar su palabra de máquina de 32 bits y recorrer visualmente el efecto de cada fase sobre el **PC**, el banco de registros y la memoria. Su experiencia táctil se inspira en **Super Mario Maker**, con fichas vivas, animaciones físicas y audio procedural. **TIKU V3** incorpora el tutor opcional con clave propia de DeepSeek, respuestas en Markdown y presupuesto local.
 
 ## 👥 Equipo
 
@@ -39,7 +39,7 @@ La conexión de red se utiliza únicamente cuando el usuario configura su propia
 ## ✨ Características
 
 - **Experiencia táctil inspirada en Super Mario Maker:** Editor sobre cuadrícula con fichas arrastrables vivas, elevación elástica al pasar el ratón, encaje con rebote y partículas, borrador interactivo, limpieza total con cohete de reinicio y efectos de sonido procedurales en cada gesto.
-- **Constructor visual de 18 instrucciones RV32I:** Arma programas arrastrando fichas desde la biblioteca, edita registros, inmediatos y etiquetas directamente en la pista, guarda en **Mis programas** o importa archivos `.s` en UTF-8 de hasta `64 KiB`.
+- Construye programas con las 18 instrucciones RV32I. Edita registros, inmediatos y etiquetas en la pista o importa un archivo `.s` en UTF-8 de hasta `64 KiB`. Usa **Guardar** para añadirlo a **Mis programas**, **Más** para duplicar o renombrar y **Eliminar** para retirar un programa personal tras confirmarlo. Puedes duplicar un ejemplo integrado.
 - **Camino de datos interactivo por fases:** Avanza fase por fase con **Paso** o de forma continua con **Ejecutar** y **Pausar**, observando el flujo de paquetes sobre el PC, los registros y la memoria (en el ejemplo inicial, la tercera instrucción escribe `x3 = 12` y deja `PC = 0x000C` en Escritura).
 - **Inspectores en vivo y múltiples bases:** Haz clic en cualquier bloque del procesador o LED de control para consultar su función y estado actual; interpreta valores en **Hex**, **Dec** o **Bin** y recorre un historial de los últimos **256 pasos**.
 - **Limpieza segura y reversible:** Devuelve fichas a la biblioteca, usa el **Borrador**, o mantén pulsado **Limpiar todo** (`~850 ms`) para vaciar la pista con caída física de tarjetas. Recupera cambios al instante con **Deshacer** o `Ctrl+Z`.
@@ -64,7 +64,8 @@ TIKU/
 │   └── frontend/                # Constructor Qt, camino de datos, animaciones, audio, guía, inspectores y panel del tutor.
 ├── tests/                       # Pruebas unitarias, de integración e interacción.
 ├── scripts/
-│   └── tiku.ps1                 # Instalador, ejecutor, pruebas y compilación a dist/TIKU.exe.
+│   ├── tiku.ps1                 # Instalación, ejecución, pruebas y compilación.
+│   └── README.md                # Requisitos, comandos y diagnóstico del script.
 ├── docs/
 │   ├── Guia_de_Uso_TIKU.pdf     # Guía práctica independiente (también en .docx).
 │   ├── informe_final_tiku.pdf   # Informe académico (también en .docx).
@@ -80,31 +81,27 @@ TIKU/
 
 ## 🚀 Ejecución, pruebas y compilación
 
-### Opción 1: Ejecutable en Windows (sin instalar nada)
+### Ejecutable en Windows
 1. Abre `dist/TIKU.exe` desde la entrega local en Windows de 64 bits.
 2. Consulta la [Guía de uso en PDF](docs/Guia_de_Uso_TIKU.pdf) para instalación y solución de problemas.
 
-### Opción 2: Desde el código fuente
-Instala **Python 3.12 de 64 bits** con el lanzador `py`, abre PowerShell en la raíz del repositorio y ejecuta el comando que necesites (la instalación inicial requiere conexión a PyPI):
+### Compilar desde el ZIP de GitHub
+
+Abre la rama V3, selecciona **Code → Download ZIP** y usa **Extraer todo** en Windows. Entra a la carpeta que contiene `scripts` y abre PowerShell allí. TIKU admite CPython **3.12 x64**. Si tienes `uv`, puedes añadir `-InstalarPython` al primer comando para obtener un intérprete local compatible. [Rama V3](https://github.com/TomJordan1/Proy_Arqui2_2026_2/tree/feature/v3-qa-stabilization) · [ZIP de V3](https://github.com/TomJordan1/Proy_Arqui2_2026_2/archive/refs/heads/feature/v3-qa-stabilization.zip) · [Requisitos y versiones](scripts/README.md)
 
 ```powershell
+Test-Path .\scripts\tiku.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion ejecutar
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion probar
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion compilar
+Get-Item .\dist\TIKU.exe
 ```
 
-- El script gestiona `.venv`, admite `-Entorno` para usar un entorno existente y `-Python` para elegir el intérprete.
-- `-Accion compilar` genera `dist/TIKU.exe` mediante PyInstaller.
-- Para repetir las pruebas con el complemento nativo de Qt en Windows, define antes:
-  ```powershell
-  $env:QT_QPA_PLATFORM = 'windows'
-  ```
+El primer comando debe devolver `True`. La instalación crea `.venv` y descarga las dependencias. **Compilar** genera `dist/TIKU.exe` con Python, Qt y sus complementos. Los modos **ejecutar** y **probar** abren TIKU desde el código y ejecutan pytest, respectivamente. [Guía ilustrada en PDF](docs/Guia_de_Uso_TIKU.pdf)
 
 ## 🤖 Configurar el Tutor IA (DeepSeek BYOK)
 
 1. Inicia sesión en el [portal de claves de DeepSeek](https://platform.deepseek.com/api_keys), crea una clave y cópiala (**Usage** muestra el consumo y **Top up** permite recargar saldo).
-2. En TIKU abre **Tutor IA → Clave** y pega la clave en el campo enmascarado.
+2. En TIKU abre **Tutor TIKU → Clave** y pega la clave en el campo enmascarado.
    - Marca **Recordar en este equipo** para guardarla cifrada por Windows para tu usuario.
    - Déjala desmarcada para usarla solo en la sesión actual.
 3. Pulsa **Guardar clave → Comprobar saldo** para confirmar la conexión. Para cambiarla, guarda una nueva clave; **Retirar** borra la copia local (para invalidarla, revócala en el portal).
@@ -116,7 +113,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion c
 ### Privacidad y control del asistente
 - TIKU envía por **HTTPS** solo tu consulta y el contexto acotado del simulador necesario para responder, conservando hasta **6 intercambios** recientes.
 - Todo envío es cancelable, el ensamblador local valida cualquier ficha propuesta y la aplicación exige aprobación explícita antes de modificar el borrador.
-- El detalle de pruebas con *mocks* y comprobación real figura en [Validación](docs/validacion.md).
+- **Consumo** muestra los tokens locales del día y permite ajustar los límites o desactivar la conexión. Los valores iniciales son 8 192 tokens estimados de entrada, 1 024 de salida por solicitud, tres llamadas y un reintento por interacción, y 50 000 tokens diarios. **Nueva** limpia el chat y **Copiar código** copia el último bloque. [Validación](docs/validacion.md)
 
 ## ⌨️ Atajos y accesibilidad
 
@@ -132,4 +129,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion c
 
 ## 🤝 Colaboración
 
-Todo el proyecto, incluido el Tutor IA con DeepSeek, se encuentra integrado en `main`. Para futuros cambios, sincroniza `main`, crea una rama de trabajo descriptiva, ejecuta la suite de pruebas y abre un *pull request* antes de integrar. Mantén `main` estable y usa commits descriptivos según las [convenciones del equipo](CONVENTIONS.md).
+La revisión V3 se publica en `feature/v3-qa-stabilization`. Para futuros cambios, sincroniza `main`, crea una rama de trabajo, ejecuta la suite y abre un *pull request* antes de integrar. [Convenciones del equipo](CONVENTIONS.md)

@@ -1,4 +1,75 @@
-# Validación de TIKU 1.1
+# Validación de TIKU
+
+## Versión 3
+
+La base de comparación, `2c69d80`, reúne `main`, la guía desde ZIP y la primera revisión de paridad visual del equipo (`e7d1def`). La rama V3 incorporó también `ed4b9f9` y se actualizó a `main` en `ba1e3dd`, que ya incluye `4d1cb62`. El aporte del equipo reúne decodificación reutilizable, trazas detalladas bajo demanda, mejoras de sonido, animaciones de limpieza y fichas, actividad del tutor y ajustes del plano. Se conservó el control de la ejecución en la interfaz según RN-11. DeepSeek utiliza `deepseek-flash` y el esquema de las tres herramientas del contrato. [Reglas de la SRS](srs_simulador_rv32i_v0_8.md) · [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
+
+### Contraste y fidelidad visual
+
+Se compararon la interfaz nativa de Windows, el [prototipo HTML](tiku_prototipo_v7_simulador_rv32ir.html) y el video del equipo. Se revisaron la distribución en tres áreas, los ocho bloques, quince buses, cuatro LED, el flujo en IF, ID, EX y WB, el editor, los inspectores y la respuesta al redimensionar. Con la paleta oscura del sistema simulada se reprodujeron los textos claros sobre el fondo claro del selector y la confirmación oscura con texto poco legible. Se verificaron los controles visibles en el entorno nativo, incluidos el selector y sus estados, el menú **Más**, el diálogo al salir, la selección de archivos, los campos y el historial Markdown. La selección, la fase activa y la validación de metas emplean texto, iconos o contornos además del color.
+
+| Par de colores comprobado | Contraste |
+| --- | ---: |
+| Texto `#0F172A` sobre `#FFFFFF` | 17,85:1 |
+| Texto seleccionado `#FFFFFF` sobre `#1D4ED8` | 6,70:1 |
+| Texto deshabilitado `#526176` sobre `#EDF2F7` | 5,60:1 |
+| Etiqueta técnica `#A6B7CE` sobre `#0B1220` | 9,17:1 |
+| Borde `#77879B` sobre `#FFFFFF` | 3,67:1 |
+| Foco `#FBBF24` sobre la barra `#1E293B` | 8,76:1 |
+
+Se calcularon las relaciones a partir de los colores definidos. Los objetivos de referencia son 4,5:1 para texto normal y 3:1 para texto grande y componentes gráficos relevantes. [Contraste de texto](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [Contraste de componentes](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+
+[Selector](../public/evidencias/v3_selector.png) · [Confirmación de salida](../public/evidencias/v3_confirmacion.png) · [Datapath en WB](../public/evidencias/v3_datapath.png) · [Markdown con respuesta simulada](../public/evidencias/v3_chat.png)
+
+### Perfil antes y después
+
+Prueba en Windows 11 x64 con Python 3.12.14 y Qt 6.12.1. Se usó `cProfile`, se contaron señales `dataChanged` y se registraron las regiones de pintura y la memoria residente. La carga intensiva ejecutó el mismo bucle con acceso a DMEM, en 625 lotes de 16 instrucciones e intercalando eventos Qt cada dos lotes. Se midió el procesamiento de esa carga sin las esperas del temporizador. La ejecución real por `QTimer` se comprueba por separado en la suite nativa.
+
+| Medición | Base | V3 integrada |
+| --- | ---: | ---: |
+| Inicio de la ventana | 501,61 ms | 656,76 ms |
+| Apertura de un programa | 54,40 ms | 64,34 ms |
+| Cambio por los seis ejemplos | 456,21 ms | 431,48 ms |
+| Doce pasos por fase | 121,52 ms | 136,36 ms |
+| Procesamiento de 10 000 instrucciones | 9,00 s | 0,32 s |
+| Tiempo de CPU en la carga intensiva | 8,28 s | 0,31 s |
+| Filas de registros notificadas en la carga | 20 000 | 8 |
+| Filas de memoria notificadas en la carga | 160 000 | 7 |
+| Región de pintura de memoria en la carga | 16 402 050 px | 142 639 px |
+| Memoria residente al finalizar la carga | 184,88 MiB | 174,83 MiB |
+| Mediana de aplicar una edición en un programa de 256 fichas | 8,46 ms | 4,08 ms |
+| Desplazamiento en la tabla de memoria | 244,64 ms | 152,19 ms |
+| Secuencia de nueve redimensionamientos | 396,85 ms | 296,12 ms |
+| Aplicar la paleta oscura simulada | 101,78 ms | 28,46 ms |
+| Consulta simulada | 22,78 ms | 47,80 ms |
+| Incorporar 160 mensajes al historial | 83,65 ms | 243,52 ms |
+
+El perfil inicial concentró tiempo en los eventos del hilo gráfico, las notificaciones completas de tablas y la reaplicación de estilos a fichas. El carril actualiza los marcadores afectados. El plano reutiliza estilos y actualiza los buses que cambian. Durante la ejecución continua Qt agrupa actualizaciones, mientras que **Paso** y la pausa reflejan el estado en el momento de la interacción. En la muestra de 750 ms se contaron 81 pintados del plano en la base y 80 en V3, con los paquetes y pulsos activos. El historial con Markdown demanda más trabajo que el texto plano. En una consulta reproducida con 120 fragmentos se aplicaron seis actualizaciones al mensaje activo antes de su respuesta definitiva. El inicio y los avances por fase fueron más lentos en la pasada de la revisión integrada. Las cifras corresponden a un equipo y las pruebas de memoria cubren cargas acotadas.
+
+### Tutor y programas personales
+
+Se verificaron el presupuesto diario persistente, la conciliación con el consumo de la API, la reserva conservada tras cancelar, una solicitud a la vez, los límites de llamadas y reintentos, los duplicados, los errores y el rechazo de una acción remota sobre la CPU. El límite local se aplica al equipo. La cuenta de DeepSeek tiene su propio consumo. Las pruebas de V3 usan respuestas simuladas. El historial acepta listas, tablas, código y enlaces HTTPS abiertos al pulsarlos. La lectura local y los ejercicios existentes siguen disponibles con la conexión desactivada.
+
+Se ejercieron crear, guardar, reabrir, duplicar, renombrar y eliminar. También se comprobó la cancelación, la advertencia sobre ediciones pendientes, la reapertura tras reiniciar el almacenamiento, la inmutabilidad de los ejemplos y el rechazo de enlaces duros y de directorios redirigidos en NTFS.
+
+### Instalación y ejecutable desde un ZIP limpio
+
+| Comprobación | Resultado en Windows 11 x64 |
+| --- | --- |
+| Intérprete ausente e incompatible | Con el `PATH` limitado a Windows, el script detectó que faltaba Python. Rechazó CPython 3.11.15 antes de crear el entorno. |
+| Instalación opcional de Python | `-InstalarPython` con uv 0.11.25 descargó CPython 3.12.13 x64 a `build/python`. `pip check` confirmó las dependencias. |
+| Instalación desde ZIP | Se extrajo el ZIP de la revisión integrada `e1a8bda` en una carpeta nueva. Windows PowerShell 5.1 creó `.venv` con CPython 3.12.13 e instaló los paquetes. |
+| Suite con Qt nativo | **126 pruebas aprobadas** en 28,10 s. En modo Rápido, `QTimer` completó 10 000 instrucciones en 10,800 s y la pausa se confirmó en 3,91 ms. |
+| Compilación | PyInstaller 6.22.3 generó `dist/TIKU.exe` de 55 188 574 bytes. Se verificaron `python312.dll`, la plataforma Qt de Windows, la traducción, los complementos multimedia y el backend TLS dentro del archivo. |
+| Arranque y suma inicial | La acción `ejecutar` y el EXE aislado llegaron a **Finalizado**, con `Paso 3 / 3`, `x3 = 12` y `PC = 0x000C`. Windows UI Automation confirmó el campo de clave enmascarado. |
+
+La prueba del EXE se hizo desde una carpeta que contenía solo el binario, con `PATH` limitado a Windows y sin usar el servicio remoto. La máquina de pruebas tenía Python instalado. La comprobación en un equipo distinto, sin Python y físicamente desconectado, queda fuera de la evidencia de esta ejecución.
+
+SHA-256 de `dist/TIKU.exe`
+
+~~~text
+8c9fcb3fdbcbba20af122e9aaf5e7938193a4f58cfc6760da4fd0b9812e2da52
+~~~
 
 ## Segunda fase
 
