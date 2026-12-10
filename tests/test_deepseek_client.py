@@ -105,13 +105,17 @@ def test_http_shape_only_official_host_and_bearer_header(api):
     assert header.url() == QUrl("https://api.deepseek.com/user/balance") and body is None
 
 
-@pytest.mark.parametrize("status,body,error,code", [
-    (401, b"{}", None, "auth"), (402, b"{}", None, "balance"),
-    (429, b"{}", None, "limit"), (302, b"{}", None, "response"),
-    (200, b"error de formato", None, "response"),
-    (200, b"0" * 400_000, None, "response"),
-    (None, b"", QNetworkReply.NetworkError.HostNotFoundError, "offline"),
-])
+@pytest.mark.parametrize(
+    "status,body,error,code",
+    [
+        (401, b"{}", None, "auth"), (402, b"{}", None, "balance"),
+        (429, b"{}", None, "limit"), (302, b"{}", None, "response"),
+        (200, b"error de formato", None, "response"),
+        (200, b"0" * 400_000, None, "response"),
+        (None, b"", QNetworkReply.NetworkError.HostNotFoundError, "offline"),
+    ],
+    ids=["401", "402", "429", "302", "bad_json", "oversized", "offline"],
+)
 def test_http_errors_are_sanitized(api, status, body, error, code):
     client, requests, received, errors = api
     job = client.get_balance("token-ficticio-para-test")

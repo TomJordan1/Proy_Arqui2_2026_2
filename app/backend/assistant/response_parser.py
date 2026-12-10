@@ -4,7 +4,7 @@ import json
 import re
 
 from app.backend.contracts import (
-    DATA_BASE, DATA_SIZE, MAX_INSTRUCTIONS, WORD_MASK, ExerciseGoal, Mnemonic,
+    CpuSnapshot, DATA_BASE, DATA_SIZE, MAX_INSTRUCTIONS, WORD_MASK, ExerciseGoal, Mnemonic,
     Operand, ProgramDraft, ProposalPreview, SimulationView, TileNode, TutorExercise,
 )
 from app.backend.core.assembler import Program, parse_assembly_to_draft
@@ -63,6 +63,18 @@ def int_field(value: object, minimum: int, maximum: int) -> int:
     if type(value) is not int or not minimum <= value <= maximum:
         raise ProtocolError("El valor entero está fuera del intervalo admitido.")
     return value
+
+
+def dry_run(rows: tuple, data: bytes, *, max_steps: int = 512) -> tuple[CpuSnapshot, bool]:
+    """Ejecuta en sandbox un programa ensamblado hasta detenerse, esperar entrada o agotar pasos."""
+    cpu = Cpu(Program(1, rows, data))
+    for _ in range(max_steps):
+        try:
+            if cpu.step() is None:
+                return cpu.snapshot, True
+        except ConsoleWait:
+            return cpu.snapshot, True
+    return cpu.snapshot, False
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,19 +232,12 @@ class ResponseParser:
         if len({(goal.kind, goal.location) for goal in goals}) != len(goals):
             raise ProtocolError("Se recibieron objetivos duplicados.")
         if solution_asm is not None and facade is not None:
-            program = Program(1, listing.rows, parsed.draft.data)
-            cpu = Cpu(program)
-            for _ in range(512):
-                try:
-                    if cpu.step() is None:
-                        break
-                except ConsoleWait:
-                    break
-                except CpuFault as fault:
-                    raise ProtocolError(f"solution_asm falló en ejecución: {fault.diagnostic.message}") from fault
-            else:
+            try:
+                snap, finished = dry_run(listing.rows, parsed.draft.data)
+            except CpuFault as fault:
+                raise ProtocolError(f"solution_asm falló en ejecución: {fault.diagnostic.message}") from fault
+            if not finished:
                 raise ProtocolError("solution_asm no terminó dentro del límite de 512 pasos.")
-            snap = cpu.snapshot
             for goal in goals:
                 if goal.kind == "register":
                     actual = snap.registers[goal.location]

@@ -60,8 +60,8 @@ def test_word_and_decode(instruction, word):
     ("\njal x0, ausente", "E_TARGET", 2),
     ("a: addi x0, x0, 0\na: jal x0, a", "E_DUPLICATE_LABEL", 2),
     ("addi x0, x0, 0\nfin:", "E_DANGLING_LABEL", 2),
-    ("addi x0, x0, 0\n" * 257, "E_PROGRAM_SIZE", 257),
-    ("#" * (MAX_SOURCE_BYTES + 1), "E_FILE_SIZE", None),
+    pytest.param("addi x0, x0, 0\n" * 257, "E_PROGRAM_SIZE", 257, id="program_size"),
+    pytest.param("#" * (MAX_SOURCE_BYTES + 1), "E_FILE_SIZE", None, id="file_size"),
     ("# vacío", "E_EMPTY", None),
 ])
 def test_assembler_diagnostic(source, code, line):

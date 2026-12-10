@@ -164,7 +164,7 @@ class ContextManager:
         }
 
     @staticmethod
-    def messages(turns: Iterable[tuple[str, str]], prompt: str = "", window: int = 10) -> list[dict[str, str]]:
+    def messages(turns: Iterable[tuple[str, str]], window: int = 10) -> list[dict[str, str]]:
         history = tuple(turns)
         recent = history[-window:]
         older = history[:-window]

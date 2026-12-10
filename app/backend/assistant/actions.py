@@ -45,6 +45,7 @@ _COMPONENTS = {"mux pc": BlockId.MUXPC, "pc": BlockId.PC, "imem": BlockId.IMEM,
                "banco de registros": BlockId.REGFILE, "alu": BlockId.ALU, "dmem": BlockId.DMEM,
                "memoria de datos": BlockId.DMEM, "mux wb": BlockId.MUXWB, "este componente": "selección"}
 _COMPONENT_PATTERN = "|".join(_COMPONENTS)
+_BLOCK_PATTERN = "|".join(k for k in _COMPONENTS if k != "este componente")
 _PANELS = {"consola": "console", "chat": "tutor", "tukituki ai": "tutor", "ensamblador": "listing",
            "registros": "state", "estado": "state"}
 _SPEEDS = {"lento": "Lento", "normal": "Normal", "rapido": "Rápido"}
@@ -156,8 +157,8 @@ _PATTERNS = (
     (r"ejecuta hasta (?:el pc |la etiqueta |la instruccion )?([a-z0-9_.]+|esta instruccion)",
      "run_to", lambda m: ("selección" if m[1] == "esta instruccion" else m[1],)),
     (r"(?:velocidad |velocidad a |cambia la velocidad a )(lento|normal|rapido)", "speed", _speed),
-    (rf"(?:muestrame|enfoca|acerca) (?:la |el )?({_COMPONENT_PATTERN})", "focus", lambda m: (_COMPONENTS[m[1]],)),
-    (rf"resalta (?:la |el )?({_COMPONENT_PATTERN})", "block", lambda m: (_COMPONENTS[m[1]],)),
+    (rf"(?:muestrame|enfoca|acerca) (?:la |el )?({_BLOCK_PATTERN})", "focus", lambda m: (_COMPONENTS[m[1]],)),
+    (rf"resalta (?:la |el )?({_BLOCK_PATTERN})", "block", lambda m: (_COMPONENTS[m[1]],)),
     (r"resalta (?:el registro )?x(\d{1,2})", "register", lambda m: (int(m[1]),)),
     (r"resalta (?:la instruccion|el pc)(?: en)? ([a-z0-9_.]+)", "instruction", lambda m: (m[1],)),
     (r"resalta (?:la ruta |el bus )?(bus-[a-z0-9-]+)", "route", lambda m: (m[1],)),
@@ -197,10 +198,3 @@ def local_action(prompt: str) -> Action | None:
         if match:
             return Action(name, extract(match))
     return None
-
-
-def action_intent(prompt: str) -> bool:
-    text = normalize(prompt).strip("¿?¡! ")
-    return not text.startswith(("no ", "nunca ", "que ", "por que ", "como ", "explica ")) and bool(re.search(
-        r"\b(?:play|arranc\w*|ejecut\w*|reinici\w*|paus\w*|enfoc\w*|resalt\w*|mueve|desplaz\w*|activa|desactiva|abre|oculta)\b", text
-    ))

@@ -6,11 +6,10 @@ from app.backend.contracts import DATA_BASE, DATA_SIZE, Mnemonic, ProgramDraft, 
 from app.backend.session.session_manager import SimulationFacade
 from app.backend.assistant.context import ContextManager
 from app.backend.assistant.actions import Action, REMOTE_ACTIONS, remote_action
-from app.backend.core.assembler import Program, parse_assembly_to_draft
-from app.backend.core.cpu import Cpu, CpuFault
-from app.backend.core.environment import ConsoleWait
+from app.backend.core.assembler import parse_assembly_to_draft
+from app.backend.core.cpu import CpuFault
 from app.backend.assistant.response_parser import (
-    ProtocolError, ResponseParser, ToolCall, int_field, object_fields, parse_object,
+    ProtocolError, ResponseParser, ToolCall, dry_run, int_field, object_fields, parse_object,
 )
 
 DETAIL = "get_simulator_detail"
@@ -177,15 +176,10 @@ class ToolHandlers:
         listing = self._facade.validate_draft(draft)
         if listing.diagnostics:
             return ToolResult(self._verdict(listing.diagnostics, len(tiles)))
-        cpu = Cpu(Program(1, listing.rows, draft.data))
-        for _ in range(512):
-            try:
-                if cpu.step() is None:
-                    break
-            except ConsoleWait:
-                break
-            except CpuFault as fault:
-                return ToolResult(self._verdict((fault.diagnostic,), len(tiles)))
+        try:
+            dry_run(listing.rows, draft.data)
+        except CpuFault as fault:
+            return ToolResult(self._verdict((fault.diagnostic,), len(tiles)))
         return ToolResult({"estado": "Edición validada. Falta aprobación del usuario.", "fichas": len(tiles)},
                           ProposalPreview(mode, tiles, explanation.strip(), (), view.snapshot.program_version,
                                           listing.rows[len(base.tiles):], draft.data, view.revision,

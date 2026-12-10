@@ -9,7 +9,7 @@ from typing import Literal
 
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
 
-from app.backend.assistant.actions import Action, ActionReply, action_intent, local_action, normalize, validate
+from app.backend.assistant.actions import Action, ActionReply, local_action, normalize, validate
 from app.backend.assistant.budget import BudgetError, Reservation, TutorLimits, Usage, UsageLedger
 from app.backend.assistant.chat_log import ChatLog, StudyMemory
 from app.backend.assistant.context import ContextManager, KnowledgeBase, compact_json
@@ -212,9 +212,6 @@ _EXERCISE_TOPICS = (
 )
 _CODE = re.compile(r"\b(?:corrige|corregir|arregla|genera|generar|escribe|crea|propón)\b.*"
                    r"\b(?:código|programa|ensamblador|ejemplo)\b", re.I)
-_SIMULATOR = re.compile(r"\b(?:simulad\w*|tiku|programa|fichas?|registros?|x\d+|pc|dmem|imem|memoria|"
-                        r"datapath|alu|consola|paso\w*|ejecu\w*|estado|asm|codigo|ensamblador)\b")
-_COMPLEX = re.compile(r"\b(?:analiz\w*|compar\w*|razon\w*|explic\w*|por que|como|ejempl\w*|despues|cuando)\b")
 _HINT_LEVELS = (
     "Indica el concepto de arquitectura que conviene revisar.",
     "Indica qué operandos, dirección, fase o condición conviene contrastar.",
@@ -280,7 +277,6 @@ class _Turn:
     action: Action | None = None
     can_suggest_action: bool = False
     tool_names: tuple[str, ...] = ()
-    reasoning: bool = False
     asked: set[tuple[str, str]] = field(default_factory=set)
     exercise_retries: int = 0
 
@@ -413,10 +409,6 @@ class AssistantController(QObject):
     @property
     def full_transcript(self) -> tuple[TutorMessage, ...]:
         return tuple(self._transcript)
-
-    @property
-    def has_older_messages(self) -> bool:
-        return len(self._transcript) > _HISTORY_LIMIT or self._chat_log.archive_path.is_file()
 
     @property
     def has_history(self) -> bool:
@@ -904,8 +896,11 @@ class AssistantController(QObject):
             self._set_status(*self._before)
             self._add("TukiTuki AI", "Solicitud cancelada.")
         if self._demo or self._local_running:
+            was_running = self._local_running
+            self._local_running = False
+            self.local_activity = ""
             self._demo.clear()
-            if self._local_running:
+            if was_running and self._pause is not None:
                 self._pause()
             self._add("TukiTuki AI", "Secuencia local cancelada.")
             self.interaction_changed.emit()
@@ -934,7 +929,6 @@ class AssistantController(QObject):
             system += f"\nPreferencias de estudio del estudiante: {redact(self.study_memory, self._key)}"
         tools = ()
         can_act = False
-        reasoning = False
         if kind == "consult":
             if preferred == PROPOSE:
                 tools = (PROPOSE, VALIDATE, DETAIL)
@@ -966,7 +960,7 @@ class AssistantController(QObject):
                 system += "\nPara esta petición llama propose_tiles_preview; usa el modo solicitado por el estudiante."
             elif preferred == SOURCE:
                 system += "\nUsa propose_assembly_preview y describe la modificación. La decisión corresponde al estudiante."
-            messages = ContextManager.messages(self._turns, prompt)
+            messages = ContextManager.messages(self._turns)
         elif kind == "exercise":
             system += "\n" + self._knowledge.model_rules + "\n" + _EXERCISE_RULES
             if self._recent_exercises:
@@ -990,7 +984,7 @@ class AssistantController(QObject):
                 f"[Referencia interna de TIKU; el estudiante ya ve esto en pantalla, no lo repitas salvo que lo pida]\n"
                 f"{context}\nConsulta del estudiante\n{prompt}" if snapshot else prompt
             )},
-        ], preferred, len(messages) // 2, can_suggest_action=can_act, tool_names=tools, reasoning=reasoning)
+        ], preferred, len(messages) // 2, can_suggest_action=can_act, tool_names=tools)
         self._before = (self.status, self.notice)
         if self._post():
             self._last_submission = (fingerprint, monotonic())
@@ -1008,10 +1002,8 @@ class AssistantController(QObject):
         remaining_calls = self.limits.model_calls - turn.attempts
         ceiling = 900 if turn.kind == "exercise" else 420
         max_tokens = self.limits.output_tokens if turn.kind == "consult" else min(self.limits.output_tokens, ceiling)
-        payload = {"model": MODEL, "thinking": {"type": "enabled" if turn.reasoning else "disabled"},
+        payload = {"model": MODEL, "thinking": {"type": "disabled"},
                    "stream": False, "max_tokens": max_tokens, "messages": turn.messages}
-        if turn.reasoning:
-            payload["reasoning_effort"] = "high"
         if turn.kind == "consult":
             tools_enabled = (turn.calls < self.limits.tool_calls and turn.preview is None and turn.action is None
                              and (remaining_calls > 1 or turn.preferred in (PROPOSE, SOURCE)))
@@ -1023,7 +1015,7 @@ class AssistantController(QObject):
             elif definitions:
                 payload["tools"] = definitions
                 payload["tool_choice"] = "auto"
-            payload["stream"] = not isinstance(payload.get("tool_choice"), dict) and not turn.can_suggest_action
+            payload["stream"] = not isinstance(payload.get("tool_choice"), dict)
             if payload["stream"]:
                 payload["stream_options"] = {"include_usage": True}
         else:

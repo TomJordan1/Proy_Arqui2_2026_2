@@ -642,3 +642,51 @@ def test_runtime_dry_run_rejects_bad_dmem_base_in_exercise_and_proposal(tutor_fi
         "source": "lui x10, 0x1\naddi x7, x0, 25\nsw x7, 0(x10)", "mode": "replace", "explanation_es": "Guarda 25.",
     }, view)
     assert good_mem.preview is not None and "Edición validada" in good_mem.data["estado"]
+
+
+def test_streaming_enabled_when_actions_bound(tutor_fixture):
+    from app.backend.assistant.actions import ActionReply
+
+    tutor, _session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+
+    class _Done(QObject):
+        completed = Signal(object)
+
+    done = _Done()
+    tutor.bind_actions(lambda _a, _l: ActionReply("OK"), done.completed, lambda: None, lambda: None)
+    assert tutor.ask("Explica qué hace addi")
+    payload = client.calls[-1].payload
+    assert payload["stream"] is True
+    assert payload.get("stream_options") == {"include_usage": True}
+
+
+def test_cancel_clears_local_running_without_run_completed(tutor_fixture):
+    from app.backend.assistant.actions import ActionReply
+
+    tutor, _session, _client, _ = tutor_fixture
+
+    class _Done(QObject):
+        completed = Signal(object)
+
+    done = _Done()
+    tutor.bind_actions(
+        lambda _a, _l: ActionReply("Ejecutando instrucciones.", running=True),
+        done.completed,
+        lambda: None,
+        lambda: None,
+    )
+    assert tutor.ask("dale play")
+    assert tutor.cancellable and tutor.local_activity == "Ejecutando instrucciones."
+    tutor.cancel()
+    assert not tutor.cancellable
+    assert tutor.local_activity == ""
+    assert tutor.transcript[-1].text == "Secuencia local cancelada."
+
+
+def test_local_action_rejects_este_componente_for_focus_and_block():
+    from app.backend.assistant.actions import Action, local_action
+
+    assert local_action("enfoca este componente") is None
+    assert local_action("resalta este componente") is None
+    assert local_action("mueve este componente derecha") == Action("move", ("selección", 12, 0))
