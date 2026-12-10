@@ -31,9 +31,8 @@ _TILES = {
 }
 _FIELDS = {
     DETAIL: (
-        "Consulta el estado real del simulador. Para memoria usa start con dirección decimal alineada "
-        "(4096 a 5116) y words entre 1 y 32. Para historial usa last_n de 1 a 8. "
-        "Para programa usa start como índice de ficha y count hasta 24.",
+        "Lee un ámbito. Memoria: start alineado (4096–5116), words hasta 32. "
+        "Historial: last_n hasta 8. Programa: índice start y count hasta 64.",
         {"scope": {"type": "string", "enum": list(_SCOPES)},
          "params": {"type": "object", "additionalProperties": False,
                     "properties": {"start": _INT, "words": _INT, "last_n": _INT, "count": _INT,
@@ -46,9 +45,7 @@ _FIELDS = {
         ("tiles",),
     ),
     PROPOSE: (
-        "Valida y prepara una vista previa que requiere aprobación. Usa append para añadir o replace para sustituir. "
-        "Cada ficha lleva mnemonic en minúsculas y solo los operandos requeridos. "
-        "Usa índices 0–31, imm entero y labels en la ficha que define la etiqueta.",
+        "Vista previa de fichas RV32I (append o replace). Mnemónicos en minúsculas, índices de registro 0–31.",
         {"tiles": _TILES, "mode": {"type": "string", "enum": ["append", "replace"]},
          "explanation_es": {"type": "string", "maxLength": 560}},
         ("mode", "tiles", "explanation_es"),
@@ -71,7 +68,7 @@ _FIELDS = {
         "Espera la confirmación del usuario. No digas que se ejecutó.",
         {"action": {"type": "string", "enum": list(REMOTE_ACTIONS)},
          "arguments": {"type": "array", "maxItems": 3,
-                       "items": {"type": ["integer", "string", "boolean"]}}},
+                       "items": {"anyOf": [{"type": kind} for kind in ("integer", "string", "boolean")]}}},
         ("action", "arguments"),
     ),
 }
@@ -139,9 +136,10 @@ class ToolHandlers:
         if scope == "programa":
             params = object_fields(params, set(), {"start", "count"})
             start = int_field(params.get("start", 0), 0, 255)
-            count = int_field(params.get("count", 12), 1, 24)
+            count = int_field(params.get("count", 12), 1, 64)
             return ToolResult({"total_fichas": len(view.draft.tiles), "desde_ficha": start,
-                               "filas": [ContextManager.row(row) for row in view.listing.rows[start:start + count]]})
+                               "filas": [[row.pc, row.line, row.assembly, *row.labels]
+                                         for row in view.listing.rows[start:start + count]]})
         raise ProtocolError("El ámbito de consulta no está disponible.")
 
     def validate(self, args: dict, _view: SimulationView) -> ToolResult:
@@ -195,14 +193,13 @@ class ToolRegistry:
                                                                  action=remote_action(args))}
 
     @staticmethod
-    def definitions(*, actions: bool = False, consult_only: bool = False, source: bool = False) -> list[dict]:
+    def definitions(names: tuple[str, ...]) -> list[dict]:
         return [{"type": "function", "function": {
             "name": name, "description": description, "parameters": {
                 "type": "object", "properties": deepcopy(properties), "required": list(required),
                 "additionalProperties": False,
             }}} for name, (description, properties, required) in _FIELDS.items()
-            if (name not in (PROPOSE, SOURCE, ACTION) or not consult_only)
-            and (name != ACTION or actions) and (name != SOURCE or source)]
+            if name in names]
 
     def execute(self, call: ToolCall, view: SimulationView, *, actions: bool = False, consult_only: bool = False,
                 console: bool = False) -> ToolResult:

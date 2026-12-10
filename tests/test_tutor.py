@@ -155,6 +155,7 @@ def test_failed_requests_leave_the_simulator_unchanged(tutor_fixture, code, stat
 def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     tutor, session, client, _ = tutor_fixture
     tutor.configure(TEST_KEY, False)
+    assert tutor.configure_limits(replace(tutor.limits, tool_calls=2))
     for _ in range(8):
         session.step_phase()
     session.navigate_history(-1)
@@ -166,7 +167,7 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     assert payload["model"] == MODEL and payload["thinking"]["type"] == "disabled"
     assert payload["tool_choice"]["function"]["name"] == DETAIL
     text = payload["messages"][-1]["content"]
-    assert '"fase":"ID"' in text and '"pc_visible":"0x0000"' in text and '"memoria_relevante":{}' in text
+    assert '"fase":"ID"' in text and '"pc_visible":"0x0000"' in text and '"memoria_relevante"' not in text
     assert '"registros_relevantes":{"x1":7,"x0":0}' in text
     session.step_phase()
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "historial", "params": {"last_n": 8}}),
@@ -184,15 +185,14 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     assert session.snapshot.step == 3
 
 
-def test_two_tool_calls_is_a_hard_limit_within_one_turn(tutor_fixture):
+def test_repeated_tool_stops_without_another_request(tutor_fixture):
     tutor, _session, client, _ = tutor_fixture
     tutor.configure(TEST_KEY, False)
     tutor.ask("Dame detalle del PC")
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c1")))
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c2")))
-    assert len(client.calls) == 3 and "tools" not in client.calls[-1].payload
-    client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c3")))
-    assert tutor.status == TutorStatus.ERROR and len(client.calls) == 3
+    assert tutor.status == TutorStatus.ERROR and len(client.calls) == 2
+    assert "repitió una herramienta" in tutor.notice
 
 
 def test_proposal_is_immutable_until_user_decides_with_version_check(tutor_fixture):
@@ -248,37 +248,65 @@ def test_cancel_and_old_completion_do_not_mutate_new_turn(tutor_fixture):
     assert not any("Texto atrasado" in item.text for item in tutor.transcript)
 
 
-def test_history_sends_six_prior_turns_at_most(tutor_fixture):
+def test_history_prioritizes_recent_turns_and_recovers_an_older_reference(tutor_fixture):
     tutor, _session, client, _ = tutor_fixture
     tutor.configure(TEST_KEY, False)
     for n in range(9):
-        tutor.ask(f"Explica los registros {n}")
-        client.respond(answer(f"Explicación breve del turno {n}."))
-    tutor.ask("Revisa el estado actual")
+        tutor.ask(f"Explica los registros {n}" if n else "¿Qué hace el registro x17?")
+        client.respond(answer(f"Explicación breve del turno {n}." if n else "x17 recibe el servicio de ECALL."))
+    tutor.ask("Retoma lo que dijiste acerca de x17")
     sent = client.calls[-1].payload["messages"]
-    assert len(sent) == 14 and sent[1]["content"] == "Explica los registros 3"
+    assert len(sent) == 10 and sent[1]["content"] == "¿Qué hace el registro x17?"
+    assert sent[-3]["content"] == "Explica los registros 8"
     assert len(tutor.transcript) == 19
 
 
-def test_budget_blocks_followup_and_clearing_chat_keeps_charges(tutor_fixture):
+def test_optional_limit_checks_confirmed_totals_and_keeps_charges(tutor_fixture):
     tutor, session, client, store = tutor_fixture
     assert tutor.configure(TEST_KEY, False)
     assert tutor.configure_limits(replace(tutor.limits, daily_tokens=4200, output_tokens=256))
     assert tutor.ask("Interpreta la captura actual", preferred=DETAIL)
     payload = client.calls[-1].payload
     assert payload["max_tokens"] == 256
-    assert len(compact_json(payload).encode("utf-8")) < tutor.limits.input_tokens
     result = tool_calls(call_tool(DETAIL, {"scope": "estado"}))
     result["usage"] = {"prompt_tokens": 4000, "completion_tokens": 70, "total_tokens": 4070}
     client.respond(result)
-    assert not tutor.busy and len(client.calls) == 1
-    assert "presupuesto diario" in tutor.notice
-    assert tutor.daily_usage.total == 4070 == tutor.session_usage.total
+    assert tutor.busy and len(client.calls) == 2
+    client.respond(answer("El programa está preparado."))
+    assert not tutor.ask("Dame otro detalle del procesador")
+    assert "límite diario voluntario" in tutor.notice
+    assert tutor.daily_usage.total == 4334 == tutor.session_usage.total
     tutor.new_conversation()
-    assert tutor.transcript == () and tutor.daily_usage.total == 4070
+    assert tutor.transcript == () and tutor.daily_usage.total == 4334
     restarted = AssistantController(SimulationFacade(session), MockDeepSeek(), store)
-    assert restarted.daily_usage.total == 4070 and restarted.session_usage.total == 0
+    assert restarted.daily_usage.total == 4334 and restarted.session_usage.total == 0
     assert TEST_KEY not in store.path.with_name("deepseek-usage.json").read_text(encoding="utf-8")
+
+
+def test_conceptual_reasoning_is_context_free_and_the_current_exchange_survives_restart(tutor_fixture):
+    tutor, session, client, store = tutor_fixture
+    assert tutor.configure(TEST_KEY, False)
+    prompt = "Explica por qué se representan enteros negativos con complemento a dos"
+    assert tutor.ask(prompt)
+    payload = client.calls[-1].payload
+    assert payload["thinking"]["type"] == "enabled" and "tools" not in payload
+    assert payload["messages"][-1] == {"role": "user", "content": prompt}
+    client.respond(answer("El complemento permite reutilizar el sumador."))
+    tutor.flush_conversation()
+    restarted_client = MockDeepSeek()
+    restarted = AssistantController(SimulationFacade(session), restarted_client, store)
+    assert restarted.configure(TEST_KEY, False)
+    assert restarted.ask("¿Puedes desarrollar el ejemplo del complemento?")
+    messages = restarted_client.calls[-1].payload["messages"]
+    assert messages[1]["content"] == prompt
+    assert messages[2]["content"] == "El complemento permite reutilizar el sumador."
+    restarted.cancel()
+    restarted.new_conversation()
+    assert not restarted.transcript
+    assert any("reutilizar el sumador" in message.text for message in restarted.previous_transcript)
+    assert restarted.ask("Explica una representación de enteros")
+    assert len(restarted_client.calls[-1].payload["messages"]) == 2
+    restarted.cancel()
 
 
 def test_retry_dedup_cancel_and_disable_stay_within_limits(tutor_fixture):
@@ -293,16 +321,17 @@ def test_retry_dedup_cancel_and_disable_stay_within_limits(tutor_fixture):
     assert "tools" not in client.calls[-1].payload
     client.respond(answer("La captura muestra el punto de partida."))
     assert not tutor.ask(question) and len(client.calls) == 2
-    assert tutor.session_usage.requests == 2 and tutor.session_usage.estimated == 1
+    assert tutor.session_usage.requests == 2 and tutor.session_usage.unreported == 1
     assert tutor.ask("Describe la salida de la instrucción actual")
     tutor.new_conversation()
-    assert tutor.session_usage.requests == 3 and tutor.session_usage.estimated == 2
-    assert tutor.configure_limits(replace(tutor.limits, input_tokens=4096, enabled=False))
+    assert tutor.session_usage.requests == 3 and tutor.session_usage.unreported == 2
+    assert tutor.configure_limits(replace(tutor.limits, enabled=False))
     assert not tutor.verify_balance() and not tutor.ask(question)
     assert tutor.ask("¿Qué hace ADDI?") and len(client.calls) == 3
     assert tutor.configure_limits(replace(tutor.limits, enabled=True))
-    assert not tutor.ask("😀" * 800)
-    assert len(client.calls) == 3 and "límites configurados" in tutor.notice
+    assert tutor.ask("😀" * 800)
+    assert len(client.calls) == 4
+    tutor.cancel()
 
 
 def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):

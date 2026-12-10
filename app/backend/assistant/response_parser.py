@@ -87,15 +87,20 @@ class ResponseParser:
         reply = choices[0]
         reason, message = reply.get("finish_reason"), reply.get("message")
         if reason == "length":
-            raise ProtocolError("La respuesta quedó incompleta. Prueba con una consulta más acotada.")
+            if (isinstance(message, dict) and message.get("role") == "assistant"
+                    and not message.get("tool_calls") and isinstance(message.get("content"), str)
+                    and message["content"].strip()):
+                return Completion(text_field(message["content"], 24_000) +
+                                  "\n\nLa respuesta se interrumpió al alcanzar el límite de salida de DeepSeek.", ())
+            raise ProtocolError("DeepSeek interrumpió la respuesta antes de completarla. Acota la consulta.")
         if reason not in ("stop", "tool_calls") or not isinstance(message, dict):
             raise ProtocolError("DeepSeek no completó la consulta.")
         if message.get("role") != "assistant":
             raise ProtocolError("DeepSeek devolvió un rol de mensaje inesperado.")
         raw_tools = message.get("tool_calls")
         tools = [] if raw_tools is None else raw_tools
-        if not isinstance(tools, list) or len(tools) > 2 or bool(tools) != (reason == "tool_calls"):
-            raise ProtocolError("La respuesta no respeta el límite de dos herramientas.")
+        if not isinstance(tools, list) or len(tools) > 8 or bool(tools) != (reason == "tool_calls"):
+            raise ProtocolError("La respuesta incumple el formato o el límite técnico de herramientas.")
         calls = []
         for raw in tools:
             obj = object_fields(raw, {"id", "type", "function"}, {"index"})
@@ -110,7 +115,7 @@ class ResponseParser:
         content = message.get("content")
         if calls and (content is None or content == ""):
             return Completion(None, tuple(calls))
-        return Completion(text_field(content, 8500), tuple(calls))
+        return Completion(text_field(content, 24_000), tuple(calls))
 
     @staticmethod
     def tiles(values: object) -> tuple[TileNode, ...]:

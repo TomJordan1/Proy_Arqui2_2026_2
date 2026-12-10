@@ -138,9 +138,9 @@ Con «Inserta addi x5, x0, 25» puedes revisar una edición local antes de aplic
    - **Ejercicio, Pista y Comprobar:** genera una tarea, pide hasta 3 pistas graduales y verifica tu resultado contra el simulador.
 
 ### Privacidad y control del asistente
-- TIKU usa HTTPS y envía el contexto pertinente y hasta seis intercambios consultados recientemente. El historial del chat se guarda en el perfil local. **Nueva** limpia la conversación y **Copiar código** copia el último bloque.
+- TIKU usa HTTPS y selecciona el estado necesario, los turnos recientes y las referencias pertinentes del chat activo. **Nueva** archiva el chat local y abre otro con contexto vacío. **Historial** permite consultar conversaciones archivadas. **Copiar código** copia el último bloque.
 - Las acciones locales se validan en TIKU. Las herramientas de DeepSeek pueden preparar una acción para revisar. **Ejecutar acción** comprueba de nuevo que el estado corresponda a la solicitud. **Cancelar** interrumpe una solicitud o la ejecución iniciada por TukiTuki AI.
-- **Consumo** muestra tokens y solicitudes del día, herramientas y reintentos. Permite ajustar el presupuesto local, los límites y la conexión. Los valores iniciales incluyen 8 192 tokens estimados de entrada, 1 024 de salida, tres llamadas y dos herramientas por interacción, un reintento, 50 000 tokens diarios y 256 instrucciones o 30 segundos por ejecución desde el agente. El saldo de DeepSeek se gestiona en la cuenta. [Validación](docs/validacion.md)
+- **Consumo** muestra los tokens informados por DeepSeek, la parte de entrada servida por caché, las solicitudes, las herramientas y los reintentos. El límite diario local es voluntario y viene desactivado. Consulta el saldo de la cuenta desde **Clave**. [Validación local](docs/validacion.md#recuperación-de-tukituki-ai)
 
 ## ⌨️ Atajos y accesibilidad
 
