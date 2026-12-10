@@ -52,3 +52,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion i
 | Error de empaquetado | Cierra la instancia anterior de TIKU, comprueba que la carpeta se puede escribir y vuelve a ejecutar `compilar`. |
 
 La [guía ilustrada](../docs/Guia_de_Uso_TIKU.pdf) incluye una prueba de arranque y el primer ejercicio.
+
+## Perfil de la interfaz en Windows
+
+`perfil_qt.py` compara dos extracciones con el mismo CPython y Qt. Ejecuta el script desde la raíz de cada fuente, cambia el nombre de salida para cada ensayo y deja terminar una medición antes de iniciar otra. El script usa un perfil de programas temporal propio y un transporte simulado para DeepSeek.
+
+~~~powershell
+$env:QT_QPA_PLATFORM = 'windows'
+.\.venv\Scripts\python.exe .\scripts\perfil_qt.py v3 .\build\perfil-v3.json
+~~~
+
+El archivo JSON incluye tiempo de ejecución, CPU, memoria residente y pintados de Qt. El archivo de texto contiguo contiene el perfil de la ejecución de 10 000 instrucciones. [Resultados y metodología](../docs/validacion.md)

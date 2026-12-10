@@ -1,5 +1,77 @@
 # Validación de TIKU
 
+## TukiTuki AI y ECALL
+
+La revisión parte de `5120e0a`, la integración del equipo de la V3 anterior. El contenido inicial de `main` coincidía con el de la rama de desarrollo. La suite nativa de partida aprobó 126 pruebas. La revisión con ECALL y TukiTuki AI aprobó 142 en Windows 11 x64, CPython 3.12 y Qt 6.12.1.
+
+### Contratos y permisos
+
+- `ProgramDraft.data` mantiene una imagen inicial de hasta 1024 bytes. El ensamblador expande las pseudoinstrucciones antes de codificar y resuelve etiquetas dentro de `.text` y `.data`. Los programas guardados anteriormente se cargan con DMEM inicial vacía.
+- `Cpu` ejecuta `ecall` (`0x00000073`) y devuelve efectos de consola o una petición `ConsoleRequest` si falta la entrada. `SessionManager` conserva el PC y la instantánea en `WAITING`, publica la salida en WB y valida la entrada antes de continuar. El entorno tiene siete servicios educativos acotados a memoria y registros simulados. [ISA RISC-V](https://github.com/riscv/riscv-isa-manual) · [Convenciones de RARS](https://github.com/TheThirdOne/rars/wiki/Environment-Calls)
+- `AssistantController` utiliza `SimulationFacade` para consultar una versión acotada del estado. Las acciones locales se validan y pasan a los controles compartidos por Qt. `prepare_tiku_action` prepara una acción ambigua para la aprobación del estudiante. El controlador comprueba la revisión antes de ejecutarla. `propose_tiles_preview` y `propose_assembly_preview` crean ediciones que se aplican mediante un botón y admiten deshacer. [Herramientas de DeepSeek](https://api-docs.deepseek.com/guides/tool_calls/)
+- Consultivo conserva la sesión y sirve para consultas. Interactivo controla la ejecución, la vista y la edición reversible. Demostración guiada usa secuencias locales de suma o bucle y avanza con **Siguiente**. La secuencia termina al cancelar, cambiar el simulador, alcanzar un límite o llegar a una lectura.
+- Se permite una solicitud simultánea. Los valores iniciales son 8 192 tokens de entrada estimados, 1 024 de salida, tres llamadas y dos herramientas por interacción, un reintento y 50 000 tokens diarios. Cada ejecución del agente se acota a 256 instrucciones y 30 segundos. Un resultado de herramienta admite hasta 2 048 caracteres. El presupuesto local incluye las solicitudes encadenadas y conserva el consumo al reiniciar. DeepSeek mantiene su propia facturación.
+- El historial del chat es local y admite hasta 4 MiB por conversación. Se consultan hasta 160 mensajes recientes en el panel y la conversación completa en **Historial** cuando se supera ese umbral. La API recibe como máximo seis pares recientes y datos pertinentes de una simulación. La salida de la consola solo se consulta para una petición que mencione la consola. **Nueva** elimina la conversación local y conserva los contadores de consumo.
+
+### Casos de aceptación
+
+| Comprobación | Evidencia |
+| --- | --- |
+| Iniciar, pausar, detener y ejecutar hasta un PC | `test_tukituki.py` ejecuta los controles reales y verifica que «Ejecuta tres instrucciones» complete tres pasos exactos en el bucle. |
+| Enfocar y mover la ALU | La escena cambia la posición del bloque, actualiza el trazado y el muestreo de paquetes y restaura el plano. Se verifica la identidad de la instantánea del procesador. |
+| Entrada y salida | `test_ecall.py` cubre los siete servicios, el PC estable durante una lectura, los límites de DMEM, un entero fuera de rango, un terminador ausente y la publicación única por instrucción. El ejemplo de dos enteros imprime 17 con 25 y −8. |
+| Ventanas y guía locales | La consola abre la lectura pendiente en pantalla completa. El panel flotante de TukiTuki AI se contrae y reutiliza su historial y el mensaje activo al cerrar y reabrir. |
+| Edición y permisos | Se comprueban vistas previas nuevas y obsoletas, deshacer código, escrituras reversibles de registro y memoria, x0 inmutable y rechazo de acciones desconocidas. |
+| Presupuesto, conectividad y Markdown | Se simulan el proveedor y sus errores. Agotar el presupuesto conserva la ejecución y los comandos locales. Se prueban cancelación, tablas Markdown, resaltado de ensamblador, copia y actualización progresiva del mensaje activo. |
+
+### Revisión visual
+
+Se compararon las tres áreas, los ocho bloques, quince buses, cuatro LED, etiquetas, paquetes e interacción por fases con el HTML v7 y el video del equipo. Se inspeccionaron además el selector de modos, la consola, las ventanas flotantes y el diálogo de consumo, con la paleta oscura del sistema simulada. Se corrigió la combinación de cifras oscuras sobre fondo oscuro en los campos numéricos de consumo.
+
+| Elemento revisado | Contraste calculado |
+| --- | ---: |
+| Consola, salida | 15,19:1 |
+| Consola, error | 9,90:1 |
+| Selector de modo, valor | 11,87:1 |
+| Chat, encabezado del agente | 11,87:1 |
+| Código, comentario | 6,00:1 |
+| Datapath, LED inactivo | 5,71:1 |
+
+[Consola con la suma](../public/evidencias/v3_consola.png) · [Markdown y ensamblador en TukiTuki AI](../public/evidencias/v3_tukituki.png) · [Plano a pantalla completa](../public/evidencias/v3_pantalla_completa.png) · [Campos de consumo con la paleta oscura](../public/evidencias/v3_consumo.png)
+
+### Comparación de rendimiento
+
+Medianas de tres ejecuciones por versión en el mismo equipo. Se usaron CPython 3.12.14, Qt 6.12.1, una ventana de 1280 × 720 y transporte simulado para DeepSeek. El script mide tiempo de pared, CPU, memoria residente y señales de Qt. En el bucle con escritura en DMEM se procesan 625 lotes de 16 instrucciones, con eventos de Qt intercalados y sin esperar al temporizador. Cada ejecución utiliza un perfil local propio. [Cómo repetir el perfil](../scripts/README.md#perfil-de-la-interfaz-en-windows)
+
+| Medición | Base `5120e0a` | V3 con TukiTuki AI |
+| --- | ---: | ---: |
+| Inicio de la ventana | 472,34 ms | 483,59 ms |
+| Doce fases de la suma inicial | 106,95 ms | 104,46 ms |
+| Procesar 10 000 instrucciones | 191,65 ms | 161,01 ms |
+| CPU de la carga de 10 000 | 187,50 ms | 156,25 ms |
+| Mediana de editar una ficha de 256 | 5,71 ms | 5,56 ms |
+| Desplazar la tabla de memoria | 87,69 ms | 84,63 ms |
+| Nueve redimensionamientos | 299,66 ms | 340,10 ms |
+| Presentar 160 mensajes Markdown | 234,12 ms | 201,11 ms |
+| Consulta simulada | 33,80 ms | 44,65 ms |
+| RSS después de la carga | 179,82 MiB | 181,13 MiB |
+
+Se reutilizaron señales inmutables de control, se calculó el fin del programa al ensamblar y se eliminaron escrituras y notificaciones repetidas durante la ejecución. Se agruparon las escrituras del historial del chat y se acotó la extracción de trazas para las herramientas. Los paquetes animados se conservaron. En 750 ms se contaron 76 pintados del plano en la base y 80 en esta revisión. La tasa de pintura depende del área que cambia y del calendario de eventos de Qt.
+
+En la revisión actual aumentaron el inicio de la ventana y la secuencia de redimensionamientos. Las vistas incorporan los controles de consola y chat, y los reajustan al cambiar de tamaño. La memoria residente al finalizar la carga subió 1,31 MiB. En la ejecución real por `QTimer` se completaron 10 000 instrucciones en 10,610 s y la pausa se observó en 4,37 ms. Las mediciones corresponden a un equipo.
+
+### Instalación y ejecutable
+
+Se extrajo un ZIP del commit de código `dc4ccfc` en una carpeta sin entorno ni ejecutable. La comprobación inicial rechazó el intérprete incompatible del PATH. La opción `-InstalarPython` con uv 0.11.25 instaló CPython 3.12.13 x64 en `build/python`. `pip check` confirmó PySide6 y Shiboken6 6.12.1, pytest 9.2.0, PyInstaller 6.22.3 y sus hooks 2026.11.
+
+En el paquete candidato de 55 263 546 bytes se comprobaron la suma inicial (`x3 = 12`, `PC = 0x000C`), la lectura de dos enteros y su suma (17) en pantalla completa, la ventana flotante de TukiTuki AI y el campo enmascarado de DeepSeek. Windows UI Automation ejecutó una copia del binario en una carpeta propia y con un PATH limitado a Windows. La prueba del proveedor usó respuestas simuladas. Para esta revisión queda sin verificar una conexión con clave real y una ejecución en un equipo distinto que carezca de Python.
+
+SHA-256 del paquete candidato
+
+~~~text
+29d22c0484e29678222341e994e02be9b8265f3cc133875fd11a24b0529fa54e
+~~~
+
 ## Versión 3
 
 La base de comparación, `2c69d80`, reúne `main`, la guía desde ZIP y la primera revisión de paridad visual del equipo (`e7d1def`). La rama V3 incorporó también `ed4b9f9` y se actualizó a `main` en `ba1e3dd`, que ya incluye `4d1cb62`. El aporte del equipo reúne decodificación reutilizable, trazas detalladas bajo demanda, mejoras de sonido, animaciones de limpieza y fichas, actividad del tutor y ajustes del plano. Se conservó el control de la ejecución en la interfaz según RN-11. DeepSeek utiliza `deepseek-flash` y el esquema de las tres herramientas del contrato. [Reglas de la SRS](srs_simulador_rv32i_v0_8.md) · [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)

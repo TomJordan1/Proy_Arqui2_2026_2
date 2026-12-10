@@ -1,5 +1,7 @@
 # TIKU — Contrato de Arquitectura y API Interna (Python 3 ↔ PySide6)
 
+> Este documento conserva el contrato de la línea base v1.0. La revisión V3 incorpora ECALL, `ConsoleRequest`, `ConsoleEffect`, el estado `WAITING` y acciones validadas de TukiTuki AI. [Contratos y validación de V3](validacion.md#tukituki-ai-y-ecall)
+
 **Producto:** **TIKU** (*Tiny Instructions, Knowledge Unlocked*) — Simulador Educativo de Procesador RISC-V (RV32I)  
 **Versión:** 1.6 (Sincronizada con **Prototipo v7 — Fuente de Verdad**: escena planar `960×356` con zoom/pan y pantalla completa, DTOs con `hop` y `sound_kind` para paquetes vivos, `StepGuideData` determinista offline, `visual_pc` sincronizado en Fase 4, `BlockInspectorPopover` para 8 bloques y 4 señales LED, y aislamiento arquitectónico que garantiza `RN-13`)  
 **Objetivo:** Definir fronteras de paquetes, catálogo tipado RV32I, contratos de datos inmutables, máquina de estados, concurrencia en PySide6 y el contrato propuesto entre el Tutor IA y el simulador.
