@@ -5,7 +5,6 @@ from PySide6.QtCore import QPointF
 from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 
-from app.backend.assistant.actions import InteractionMode
 from app.backend.assistant.chat_log import ChatLog
 from app.backend.assistant.tools import ACTION, SOURCE
 from app.backend.contracts import BlockId, SessionState
@@ -107,10 +106,7 @@ def test_local_edits_are_checked_reversible_and_survive_budget_exhaustion(desk):
     assert not tutor.ask("Explica la ejecución actual") and "límite diario" in tutor.notice
     client.calls.clear()
     assert not tutor.ask("Ejecuta tres instrucciones")
-    tutor.set_mode(InteractionMode.CONSULT)
-    assert not tutor.ask("Dale play")
     assert session.state == SessionState.READY
-    tutor.set_mode(InteractionMode.INTERACTIVE)
     assert not tutor.ask("Cambia x0 a 1")
     assert not tutor.ask("Escribe memoria 0x13ff a 4")
     assert tutor.ask("Cambia el registro x5 a 0x123")
@@ -136,7 +132,7 @@ def test_offline_guided_demonstration_has_its_own_pace(desk):
     original = session.draft
     window.speed.setCurrentText("Rápido")
     assert tutor.ask("Enséñame visualmente cómo funciona un bucle")
-    assert tutor.mode == InteractionMode.DEMO and tutor.demo_pending
+    assert tutor.demo_pending
     QTest.qWait(80)
     assert session.snapshot.step == 0 and session.draft != original
     assert tutor.next_demo()

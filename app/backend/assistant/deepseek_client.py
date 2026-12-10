@@ -22,20 +22,20 @@ class ApiFailure:
 
 
 _HTTP_ERRORS = {
-    400: ApiFailure("request", "DeepSeek rechazó la solicitud. Intenta una consulta más breve."),
-    401: ApiFailure("auth", "DeepSeek rechazó la clave. Comprueba o sustituye tu clave."),
-    402: ApiFailure("balance", "La cuenta de DeepSeek no dispone de saldo para consultas."),
-    403: ApiFailure("auth", "DeepSeek denegó el acceso. Comprueba la clave y los permisos de la cuenta."),
-    408: ApiFailure("timeout", "DeepSeek agotó el tiempo de espera. Puedes volver a intentarlo."),
+    400: ApiFailure("request", "TukiTuki AI rechazó la solicitud. Intenta una consulta más breve."),
+    401: ApiFailure("auth", "TukiTuki AI rechazó la clave. Comprueba o sustituye tu clave."),
+    402: ApiFailure("balance", "La cuenta configurada no dispone de saldo para consultas."),
+    403: ApiFailure("auth", "TukiTuki AI denegó el acceso. Comprueba la clave y los permisos de la cuenta."),
+    408: ApiFailure("timeout", "TukiTuki AI tardó demasiado en responder. Puedes volver a intentarlo."),
     413: ApiFailure("request", "La consulta supera el tamaño admitido. Reduce el alcance."),
-    422: ApiFailure("request", "DeepSeek no pudo procesar el formato de la solicitud."),
-    429: ApiFailure("limit", "DeepSeek alcanzó un límite de uso. Espera antes de intentar de nuevo."),
-    504: ApiFailure("timeout", "DeepSeek agotó el tiempo de espera. Puedes volver a intentarlo."),
+    422: ApiFailure("request", "TukiTuki AI no pudo procesar el formato de la solicitud."),
+    429: ApiFailure("limit", "TukiTuki AI alcanzó un límite de uso. Espera antes de intentar de nuevo."),
+    504: ApiFailure("timeout", "TukiTuki AI tardó demasiado en responder. Puedes volver a intentarlo."),
 }
-TIMEOUT = ApiFailure("timeout", "Se agotó el tiempo de espera de DeepSeek. Puedes volver a intentarlo.")
-INVALID = ApiFailure("response", "DeepSeek devolvió una respuesta inválida. Intenta otra consulta.")
-_OFFLINE = ApiFailure("offline", "No se pudo conectar con DeepSeek. Comprueba la conexión a Internet.")
-_UNAVAILABLE = ApiFailure("service", "El servicio de DeepSeek no está disponible en este momento.")
+TIMEOUT = ApiFailure("timeout", "Se agotó el tiempo de espera de TukiTuki AI. Puedes volver a intentarlo.")
+INVALID = ApiFailure("response", "TukiTuki AI devolvió una respuesta inválida. Intenta otra consulta.")
+_OFFLINE = ApiFailure("offline", "No se pudo conectar con TukiTuki AI. Comprueba la conexión a Internet.")
+_UNAVAILABLE = ApiFailure("service", "El servicio de TukiTuki AI no está disponible en este momento.")
 
 
 @dataclass(slots=True)

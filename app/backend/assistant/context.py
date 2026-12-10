@@ -21,7 +21,9 @@ _MAP = ("TIKU usa x0 a x31, IMEM 0x0000–0x03FF y DMEM little-endian 0x1000–0
         "con palabras alineadas a 4 bytes y módulo 2³². Los saltos directos usan etiquetas, "
         "JALR pone a cero el bit 0 y un salto tomado exige una instrucción cargada. "
         "ECALL usa a7 y servicios educativos 1, 4, 5, 8, 10, 11 y 12. Añade sus argumentos en a0/a1. "
-        "Al generar texto ASM puedes usar li, la, mv, j, nop, ret y directivas .data, .text, .asciz, .space y .word.")
+        "Al generar texto ASM puedes usar li, la, mv, j, nop, ret y directivas .data, .text, .asciz, .space y .word. "
+        "Usa # para comentarios (nunca //). Usa siempre mode=\"replace\" cuando el programa incluya sección .data con etiquetas. "
+        "NO existen en TIKU: mul, div, rem, lb, lh, sb, sh, blt, bge, auipc, slli, srli, sra, xori, slti ni punto flotante.")
 
 
 def compact_json(value: object, *, sort_keys: bool = False) -> str:
@@ -160,14 +162,17 @@ class ContextManager:
         }
 
     @staticmethod
-    def messages(turns: Iterable[tuple[str, str]], prompt: str = "") -> list[dict[str, str]]:
+    def messages(turns: Iterable[tuple[str, str]], prompt: str = "", window: int = 10) -> list[dict[str, str]]:
         history = tuple(turns)
-        words = set(re.findall(r"\bx\d+\b|\b\w{4,}\b", prompt.casefold()))
-        older = [(len(words & set(re.findall(r"\bx\d+\b|\b\w{4,}\b", (q + " " + a).casefold()))), i)
-                 for i, (q, a) in enumerate(history[:-3])]
-        matches = [i for score, i in sorted(older, reverse=True) if score][:2]
-        indices = sorted((*matches, *range(max(0, len(history) - 3), len(history))))
-        selected = [(history[i][0][:1600], history[i][1][:1800]) for i in indices]
-        return [message for question, answer in selected
-                for message in ({"role": "user", "content": question},
-                                {"role": "assistant", "content": answer})]
+        recent = history[-window:]
+        older = history[:-window]
+        messages: list[dict[str, str]] = []
+        if older:
+            topics = "; ".join(q.strip().splitlines()[0][:80] for q, _ in older[-6:] if q.strip())
+            if topics:
+                messages.append({"role": "user", "content": f"Resumen de consultas anteriores de esta sesión: {topics}"})
+                messages.append({"role": "assistant", "content": "Entendido, tendré en cuenta ese contexto previo."})
+        for question, answer in recent:
+            messages.append({"role": "user", "content": question[:1600]})
+            messages.append({"role": "assistant", "content": answer[:1800]})
+        return messages

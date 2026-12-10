@@ -37,6 +37,14 @@ def _formatted(text: str) -> QTextDocumentFragment:
     block = document.begin()
     while block.isValid():
         block_format = block.blockFormat()
+        is_heading = block_format.headingLevel() > 0
+        if is_heading:
+            block_format.setHeadingLevel(0)
+            block_format.setTopMargin(4)
+            block_format.setBottomMargin(2)
+            block_format.setLeftMargin(6)
+            block_format.setRightMargin(4)
+            QTextCursor(block).mergeBlockFormat(block_format)
         cell_cursor = QTextCursor(block) if has_table else None
         table = cell_cursor.currentTable() if cell_cursor is not None else None
         if table is not None:
@@ -47,13 +55,25 @@ def _formatted(text: str) -> QTextDocumentFragment:
                 cell_cursor.setPosition(block.position() + block.length() - 1, QTextCursor.MoveMode.KeepAnchor)
                 header = QTextCharFormat()
                 header.setFontWeight(QFont.Weight.Bold)
+                header.setFontPointSize(10.0)
                 cell_cursor.mergeCharFormat(header)
-        if (block_format.hasProperty(QTextFormat.Property.BlockCodeLanguage)
-                or block_format.hasProperty(QTextFormat.Property.BlockCodeFence)):
+        is_code_block = (
+            block_format.hasProperty(QTextFormat.Property.BlockCodeLanguage)
+            or block_format.hasProperty(QTextFormat.Property.BlockCodeFence)
+        )
+        if is_code_block:
             block_format.setBackground(QColor(COLORS["code-bg"]))
             block_format.setLeftMargin(10)
+            block_format.setRightMargin(4)
             code_cursor = QTextCursor(block)
             code_cursor.mergeBlockFormat(block_format)
+            if block.length() > 1:
+                code_cursor.setPosition(block.position())
+                code_cursor.setPosition(block.position() + block.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+                code_base = QTextCharFormat()
+                code_base.setFontFamilies(["Consolas", "monospace"])
+                code_base.setFontPointSize(9.5)
+                code_cursor.mergeCharFormat(code_base)
             language = (block_format.stringProperty(QTextFormat.Property.BlockCodeLanguage).casefold())
             if language in ("", "asm", "assembly", "riscv", "risc-v", "rv32i", "s"):
                 code = block.text()
@@ -65,19 +85,50 @@ def _formatted(text: str) -> QTextDocumentFragment:
                     style = QTextCharFormat()
                     style.setForeground(QColor(_ASM_COLORS[match.lastgroup]))
                     style.setFontFamilies(["Consolas", "monospace"])
+                    style.setFontPointSize(9.5)
                     code_cursor.mergeCharFormat(style)
+        elif table is None and not is_heading:
+            if block.textList() is None:
+                block_format.setLeftMargin(6)
+            block_format.setRightMargin(4)
+            QTextCursor(block).mergeBlockFormat(block_format)
         item = block.begin()
         images = []
         links = []
+        inline_code = []
+        uniform_text = []
         while not item.atEnd():
             fragment = item.fragment()
             if fragment.isValid():
                 span = (fragment.position(), fragment.length())
-                if fragment.charFormat().isImageFormat():
+                cf = fragment.charFormat()
+                if cf.isImageFormat():
                     images.append(span)
-                elif fragment.charFormat().isAnchor():
+                elif cf.isAnchor():
                     links.append(span)
+                if not is_code_block:
+                    if cf.fontFixedPitch() or any(f.lower() in ("consolas", "monospace", "courier new") for f in (cf.fontFamilies() or ())):
+                        inline_code.append(span)
+                    else:
+                        uniform_text.append(span)
             item += 1
+        for position, size in uniform_text:
+            cursor = QTextCursor(document)
+            cursor.setPosition(position)
+            cursor.setPosition(position + size, QTextCursor.MoveMode.KeepAnchor)
+            fmt = QTextCharFormat()
+            fmt.setFontPointSize(10.5 if is_heading else 10.0)
+            if is_heading:
+                fmt.setFontWeight(QFont.Weight.Bold)
+            cursor.mergeCharFormat(fmt)
+        for position, size in inline_code:
+            cursor = QTextCursor(document)
+            cursor.setPosition(position)
+            cursor.setPosition(position + size, QTextCursor.MoveMode.KeepAnchor)
+            fmt = QTextCharFormat()
+            fmt.setFontFamilies(["Consolas", "monospace"])
+            fmt.setFontPointSize(9.5)
+            cursor.mergeCharFormat(fmt)
         for position, size in links:
             cursor = QTextCursor(document)
             cursor.setPosition(position)
@@ -122,6 +173,7 @@ class TutorHistory(QTextBrowser):
         self._progress: QTextCursor | None = None
         self._body: QTextCursor | None = None
         self.latest_code = ""
+        self.latest_reply = ""
 
     def _end(self) -> QTextCursor:
         cursor = QTextCursor(self.document())
@@ -163,10 +215,23 @@ class TutorHistory(QTextBrowser):
         cursor.beginEditBlock()
         self._header(cursor, message.source)
         if message.source in ("TukiTuki AI", "DeepSeek"):
-            cursor.insertFragment(_formatted(message.text))
-            code = _CODE.findall(message.text)
-            if code:
-                self.latest_code = code[-1][1]
+            body_pos = cursor.position()
+            text = message.text.lstrip("\r\n")
+            cursor.insertFragment(_formatted(text))
+            body_block = self.document().findBlock(body_pos)
+            if body_block.isValid() and body_block.length() == 1 and body_block.next().isValid():
+                nxt = body_block.next()
+                nxt_fmt = nxt.blockFormat()
+                nxt_list = nxt.textList()
+                cleanup = QTextCursor(body_block)
+                cleanup.movePosition(QTextCursor.MoveOperation.NextBlock, QTextCursor.MoveMode.KeepAnchor)
+                cleanup.removeSelectedText()
+                QTextCursor(body_block).setBlockFormat(nxt_fmt)
+                if nxt_list is not None:
+                    nxt_list.add(body_block)
+            self.latest_reply = message.text
+            code = _CODE.findall(text)
+            self.latest_code = code[-1][1] if code else ""
         else:
             cursor.insertText(message.text)
         if len(self._starts) > _LOCAL_LIMIT:
@@ -207,8 +272,10 @@ class TutorHistory(QTextBrowser):
         self._starts.clear()
         self._progress = self._body = None
         self.latest_code = ""
+        self.latest_reply = ""
         self.clear()
 
     def copy_code(self) -> None:
-        if self.latest_code:
-            QApplication.clipboard().setText(self.latest_code)
+        text = self.latest_code or self.latest_reply
+        if text:
+            QApplication.clipboard().setText(text)

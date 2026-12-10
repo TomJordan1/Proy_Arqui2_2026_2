@@ -273,8 +273,6 @@ class SessionManager(QObject):
         """Confirma una edición iniciada por la interfaz tras la decisión del usuario."""
         if self.state in (State.RUNNING, State.WAITING) or preview.program_version != self.program_version:
             return False
-        if preview.revision is not None and preview.revision != self.revision:
-            return False
         if not preview.tiles or preview.diagnostics or preview.mode not in ("append", "replace"):
             return False
         tiles = self.draft.tiles + preview.tiles if preview.mode == "append" else preview.tiles
@@ -282,6 +280,7 @@ class SessionManager(QObject):
         if assembler.assemble(draft).diagnostics:
             return False
         self.set_draft(draft, record_undo=True)
+        self.prepare()
         return True
 
     def prepare(self) -> PrepareResult:

@@ -7,6 +7,7 @@ from app.backend.contracts import (
     DATA_BASE, DATA_SIZE, MAX_INSTRUCTIONS, WORD_MASK, ExerciseGoal, Mnemonic,
     Operand, ProgramDraft, ProposalPreview, SimulationView, TileNode, TutorExercise,
 )
+from app.backend.core.assembler import parse_assembly_to_draft
 from app.backend.core.catalog import INSTRUCTION_CATALOG
 from app.backend.session.session_manager import SimulationFacade
 
@@ -14,6 +15,7 @@ _IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}", re.ASCII)
 _LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,47}", re.ASCII)
 _ASM = re.compile(r"(?i)\b(?:" + "|".join(Mnemonic) + r")\s+x[0-9]+\s*,")
 _NUMERIC_SOLUTION = re.compile(r"(?i)\bx\d+\s*(?:=|←|→)\s*[-+]?(?:0x[0-9a-f]+|\d+)")
+_ALLOWED_PSEUDO = frozenset({"li", "la", "mv", "j", "nop", "ret"})
 
 
 class ProtocolError(ValueError):
@@ -83,7 +85,7 @@ class ResponseParser:
     def completion(payload: dict) -> Completion:
         choices = payload.get("choices")
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
-            raise ProtocolError("DeepSeek no devolvió una respuesta única.")
+            raise ProtocolError("TukiTuki AI no devolvió una respuesta única.")
         reply = choices[0]
         reason, message = reply.get("finish_reason"), reply.get("message")
         if reason == "length":
@@ -91,12 +93,12 @@ class ResponseParser:
                     and not message.get("tool_calls") and isinstance(message.get("content"), str)
                     and message["content"].strip()):
                 return Completion(text_field(message["content"], 24_000) +
-                                  "\n\nLa respuesta se interrumpió al alcanzar el límite de salida de DeepSeek.", ())
-            raise ProtocolError("DeepSeek interrumpió la respuesta antes de completarla. Acota la consulta.")
+                                  "\n\nLa respuesta se interrumpió al alcanzar el límite de salida.", ())
+            raise ProtocolError("TukiTuki AI interrumpió la respuesta antes de completarla. Acota la consulta.")
         if reason not in ("stop", "tool_calls") or not isinstance(message, dict):
-            raise ProtocolError("DeepSeek no completó la consulta.")
+            raise ProtocolError("TukiTuki AI no completó la consulta.")
         if message.get("role") != "assistant":
-            raise ProtocolError("DeepSeek devolvió un rol de mensaje inesperado.")
+            raise ProtocolError("TukiTuki AI devolvió un rol de mensaje inesperado.")
         raw_tools = message.get("tool_calls")
         tools = [] if raw_tools is None else raw_tools
         if not isinstance(tools, list) or len(tools) > 8 or bool(tools) != (reason == "tool_calls"):
@@ -111,7 +113,7 @@ class ResponseParser:
                 raise ProtocolError("La respuesta contiene una llamada a herramienta inválida.")
             calls.append(ToolCall(call_id, name, text_field(function["arguments"], 28_000)))
         if len({call.call_id for call in calls}) != len(calls):
-            raise ProtocolError("DeepSeek repitió un identificador de herramienta.")
+            raise ProtocolError("TukiTuki AI repitió un identificador de herramienta.")
         content = message.get("content")
         if calls and (content is None or content == ""):
             return Completion(None, tuple(calls))
@@ -163,8 +165,34 @@ class ResponseParser:
                                view.snapshot.program_version, listing.rows[start:])
 
     @staticmethod
-    def exercise(text: str) -> TutorExercise:
-        obj = object_fields(parse_object(text, 5500), {"title", "statement", "goals"})
+    def exercise(text: str, facade: SimulationFacade | None = None) -> TutorExercise:
+        obj = object_fields(
+            parse_object(text, 6500),
+            {"title", "statement", "goals"},
+            {"allowed_instructions", "solution_asm"},
+        )
+        allowed = obj.get("allowed_instructions")
+        if allowed is not None:
+            if not isinstance(allowed, list) or not allowed or len(allowed) > len(INSTRUCTION_CATALOG) + len(_ALLOWED_PSEUDO):
+                raise ProtocolError("allowed_instructions debe listar mnemónicos válidos del catálogo.")
+            for item in allowed:
+                name = item.casefold() if isinstance(item, str) else ""
+                if not name or (name not in INSTRUCTION_CATALOG and name not in _ALLOWED_PSEUDO):
+                    raise ProtocolError(
+                        f"El ejercicio requiere la instrucción '{item}', que está fuera del catálogo RV32I de TIKU."
+                    )
+        solution_asm = obj.get("solution_asm")
+        if solution_asm is not None:
+            if not isinstance(solution_asm, str) or not 1 <= len(solution_asm.strip()) <= 4096:
+                raise ProtocolError("solution_asm debe ser una cadena de ensamblador válida.")
+            parsed = parse_assembly_to_draft(solution_asm, "Verificación")
+            if parsed.draft is None:
+                detail = parsed.diagnostics[0].message if parsed.diagnostics else "error de sintaxis"
+                raise ProtocolError(f"solution_asm no es ensamblable en TIKU: {detail}")
+            if facade is not None:
+                listing = facade.validate_draft(parsed.draft)
+                if listing.diagnostics:
+                    raise ProtocolError(f"solution_asm inválido en TIKU: {listing.diagnostics[0].message}")
         title, statement = text_field(obj["title"], 88), text_field(obj["statement"], 600)
         if "\x60\x60\x60" in statement or _ASM.search(statement):
             raise ProtocolError("El enunciado debe presentar un reto sin código que lo resuelva.")

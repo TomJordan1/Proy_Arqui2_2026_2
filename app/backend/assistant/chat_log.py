@@ -65,6 +65,10 @@ class ChatLog:
             raise OSError("No se pudo archivar la conversación.")
         self.path.unlink()
 
+    def clear_all(self) -> None:
+        self.path.unlink(missing_ok=True)
+        self.archive_path.unlink(missing_ok=True)
+
     @staticmethod
     def _read_bytes(path: Path) -> bytes:
         try:
@@ -72,3 +76,36 @@ class ChatLog:
                 return stream.read(_CAPACITY)
         except FileNotFoundError:
             return b""
+
+
+class StudyMemory:
+    """Preferencias breves de estudio persistidas entre conversaciones."""
+    MAX_CHARS = 400
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def read(self) -> str:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        notes = raw.get("notes") if isinstance(raw, dict) else None
+        return redact(notes.strip(), None)[:self.MAX_CHARS] if isinstance(notes, str) else ""
+
+    def save(self, notes: str) -> str:
+        cleaned = redact(" ".join(notes.split()), None)[:self.MAX_CHARS]
+        if not cleaned:
+            self.clear()
+            return ""
+        if not self.path.parent.is_dir():
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"notes": cleaned}, ensure_ascii=False).encode("utf-8")
+        out = QSaveFile(str(self.path))
+        if (not out.open(QIODevice.OpenModeFlag.WriteOnly) or out.write(payload) != len(payload)
+                or not out.commit()):
+            raise OSError("No se pudieron guardar las preferencias de estudio.")
+        return cleaned
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)

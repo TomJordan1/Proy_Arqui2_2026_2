@@ -51,8 +51,9 @@ _FIELDS = {
         ("mode", "tiles", "explanation_es"),
     ),
     SOURCE: (
-        "Prepara una edición reversible de código ensamblador RV32I. Usa append para instrucciones a añadir "
-        "o replace para un programa íntegro con su sección de datos. TIKU valida el código y pide aprobación.",
+        "Prepara una edición reversible de código ensamblador RV32I. Usa # para comentarios (nunca //). "
+        "Usa append para añadir instrucciones o replace para un programa íntegro (obligatorio si hay sección .data con etiquetas). "
+        "TIKU valida el código y pide aprobación.",
         {"source": {"type": "string", "maxLength": 4096},
          "mode": {"type": "string", "enum": ["append", "replace"]},
          "explanation_es": {"type": "string", "maxLength": 560}},
@@ -176,7 +177,8 @@ class ToolHandlers:
             return ToolResult(self._verdict(listing.diagnostics, len(tiles)))
         return ToolResult({"estado": "Edición validada. Falta aprobación del usuario.", "fichas": len(tiles)},
                           ProposalPreview(mode, tiles, explanation.strip(), (), view.snapshot.program_version,
-                                          listing.rows[len(base.tiles):], draft.data, view.revision))
+                                          listing.rows[len(base.tiles):], draft.data, view.revision,
+                                          source=source.strip()))
 
     @staticmethod
     def _verdict(diagnostics: tuple, size: int) -> dict:
@@ -201,11 +203,10 @@ class ToolRegistry:
             }}} for name, (description, properties, required) in _FIELDS.items()
             if name in names]
 
-    def execute(self, call: ToolCall, view: SimulationView, *, actions: bool = False, consult_only: bool = False,
-                console: bool = False) -> ToolResult:
+    def execute(self, call: ToolCall, view: SimulationView, *, actions: bool = False,
+                console: bool = True) -> ToolResult:
         handler = self._handlers.get(call.name)
-        if (handler is None or (call.name == ACTION and not actions)
-                or (consult_only and call.name in (PROPOSE, SOURCE, ACTION))):
+        if handler is None or (call.name == ACTION and not actions):
             return ToolResult({"error": "Esta herramienta no está autorizada."})
         try:
             args = parse_object(call.arguments)

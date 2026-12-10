@@ -1,17 +1,10 @@
 """Lenguaje de acciones de TukiTuki AI. Cada argumento pertenece al simulador."""
 from dataclasses import dataclass
-from enum import StrEnum
 import re
 import unicodedata
 
 from app.backend.contracts import AUTOMATIC_LIMIT, BlockId, DATA_BASE, DATA_SIZE, WORD_MASK
 from app.backend.assistant.response_parser import ProtocolError, int_field, object_fields
-
-
-class InteractionMode(StrEnum):
-    CONSULT = "Consultivo"
-    INTERACTIVE = "Interactivo"
-    DEMO = "Demostración guiada"
 
 
 ActionValue = str | int | bool

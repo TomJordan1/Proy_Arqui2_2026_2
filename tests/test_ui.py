@@ -330,3 +330,47 @@ def test_fullscreen_icon_and_replay_from_ready(window):
     QTest.keyClick(window, Qt.Key.Key_Escape)
     if window.isFullScreen():
         wait_until(lambda: not window.isFullScreen())
+
+
+def test_hover_clean_pill_auto_collapse(window):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QEnterEvent
+
+    pill = window.clean_group
+    assert not pill.property("expanded")
+
+    # 1. Al salir del rectángulo con _pinned=True, espera el timer de gracia y se contrae
+    click(window.show_clean)
+    assert pill._pinned and pill.property("expanded")
+    pill.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert pill._leave_timer.isActive()
+    # Si vuelve a entrar antes del timeout, cancela el cierre
+    pill.enterEvent(QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
+    assert not pill._leave_timer.isActive()
+    assert pill.property("expanded")
+
+    pill.leaveEvent(QEvent(QEvent.Type.Leave))
+    wait_until(lambda: not pill.property("expanded") and pill.options.maximumWidth() == 0, seconds=1.0)
+    assert not window.show_clean.isChecked()
+    assert not pill._pinned
+
+    # 2. Al hacer clic fuera mientras está expandida, se contrae inmediatamente
+    click(window.show_clean)
+    assert pill._pinned and pill.property("expanded")
+    QTest.mouseClick(window.step, LEFT)
+    assert not pill.property("expanded")
+    assert not window.show_clean.isChecked()
+    assert not pill._pinned
+
+    # 3. Con Borrador activo, salir del ratón no contrae; al desactivar Borrador fuera de la píldora, se contrae
+    click(window.show_clean)
+    click(window.eraser)
+    assert window.cleaner.eraser and pill.property("expanded")
+    pill.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert not pill._leave_timer.isActive()
+    assert pill.property("expanded")
+    window.cleaner.set_eraser_mode(False)
+    wait_until(lambda: not pill.property("expanded") and pill.options.maximumWidth() == 0, seconds=1.0)
+    assert not window.show_clean.isChecked()
+    assert not pill._pinned
+

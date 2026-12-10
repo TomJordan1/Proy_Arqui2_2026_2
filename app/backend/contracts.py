@@ -351,6 +351,18 @@ class ProposalPreview:
     rows: tuple[ListingRow, ...]
     data: bytes | None = None
     revision: int | None = None
+    source: str | None = None
+
+    @property
+    def assembly_text(self) -> str:
+        if self.source and self.source.strip():
+            return self.source.strip()
+        lines = []
+        for row in self.rows:
+            for label in row.labels:
+                lines.append(f"{label}:")
+            lines.append(row.assembly)
+        return "\n".join(lines)
 
 
 class TutorStatus(StrEnum):

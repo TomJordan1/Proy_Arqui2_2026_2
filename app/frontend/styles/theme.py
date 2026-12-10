@@ -316,8 +316,6 @@ QFrame#tutorPanel {
 QFrame#tutorPanel QLabel { color: #CBD5E1; background: transparent; }
 QFrame#tutorPanel QLabel#tukitukiName { color: @agent-accent@; font-size: 14px; font-weight: 700; }
 QFrame#tutorPanel QLabel#tukitukiProvider { color: @technical-muted@; font-size: 11px; }
-QFrame#tutorPanel QComboBox#tukitukiMode { color: #E2E8F0; background: #1E293B; border-color: #64748B; }
-QFrame#tutorPanel QComboBox#tukitukiMode::down-arrow { image: url("@chevron-light@"); }
 QFrame#tutorPanel QLabel#tutorNoticePill {
     background: #131C2E; color: #E2E8F0; border: 1px solid #334155;
     border-radius: 7px; padding: 3px 8px; font-size: 11px; font-weight: 600;

@@ -2,10 +2,10 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QSize, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
+    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
     QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -51,6 +51,7 @@ class HoverCleanPill(QFrame):
         self._pinned = False
         self._eraser = False
         self._holding = False
+        self._outside_filter_installed = False
         row = _line(self, (2, 2, 2, 2), 3)
         self.toggle = _button("Limpiar", "showClean", "Mostrar Borrador y Limpiar todo")
         self.toggle.setCheckable(True)
@@ -70,10 +71,22 @@ class HoverCleanPill(QFrame):
         self._anim = QPropertyAnimation(self.options, b"maximumWidth", self)
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._leave_timer = QTimer(self, interval=175, singleShot=True)
+        self._leave_timer.timeout.connect(self._on_leave_timeout)
         self.toggle.toggled.connect(self._on_toggled)
 
     def _target_width(self) -> int:
         return min(240, self.options.layout().sizeHint().width() + 2)
+
+    def _install_outside_filter(self, active: bool) -> None:
+        app = QApplication.instance()
+        if app is None or active == self._outside_filter_installed:
+            return
+        if active:
+            app.installEventFilter(self)
+        else:
+            app.removeEventFilter(self)
+        self._outside_filter_installed = active
 
     def _set_expanded(self, expanded: bool, animate: bool = True) -> None:
         target = self._target_width() if expanded else 0
@@ -94,20 +107,35 @@ class HoverCleanPill(QFrame):
         if self.property("expanded") != expanded:
             self.setProperty("expanded", expanded)
             refresh_style(self)
+        self._install_outside_filter(expanded)
+
+    def _collapse(self, animate: bool = True) -> None:
+        self._leave_timer.stop()
+        self._pinned = False
+        if self.toggle.isChecked():
+            self.toggle.blockSignals(True)
+            self.toggle.setChecked(False)
+            self.toggle.blockSignals(False)
+        self._set_expanded(False, animate=animate)
 
     def _on_toggled(self, checked: bool) -> None:
         self._pinned = checked
         if checked:
+            self._leave_timer.stop()
             self._set_expanded(True, animate=False)
         else:
             self.sync_state(self._eraser, self._holding)
 
     def sync_state(self, eraser: bool, holding: bool) -> None:
+        was_active = self._eraser or self._holding
         self._eraser = eraser
         self._holding = holding
         if self.property("eraser") != eraser:
             self.setProperty("eraser", eraser)
             refresh_style(self)
+        if was_active and not eraser and not holding and not self.underMouse():
+            self._collapse(animate=True)
+            return
         keep_open = self._pinned or eraser or holding or self.underMouse()
         if keep_open and not self._pinned and self.options.maximumWidth() == 0:
             self._set_expanded(True, animate=True)
@@ -116,15 +144,37 @@ class HoverCleanPill(QFrame):
         else:
             self._set_expanded(False, animate=True)
 
+    def _on_leave_timeout(self) -> None:
+        if not self.underMouse() and not (self._eraser or self._holding):
+            self._collapse(animate=True)
+
+    def eventFilter(self, watched, event) -> bool:
+        if (
+            self._outside_filter_installed
+            and event.type() == QEvent.Type.MouseButtonPress
+            and not (self._holding or self._eraser)
+        ):
+            pos = event.globalPosition().toPoint()
+            global_rect = QRect(self.mapToGlobal(QPoint(0, 0)), self.size())
+            if not global_rect.contains(pos):
+                self._collapse(animate=True)
+        return False
+
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
+        self._leave_timer.stop()
         if self.isEnabled():
             self._set_expanded(True, animate=True)
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
-        if not (self._pinned or self._eraser or self._holding):
-            self._set_expanded(False, animate=True)
+        if not (self._eraser or self._holding):
+            self._leave_timer.start()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._leave_timer.stop()
+        self._install_outside_filter(False)
 
 
 def _line(host: QWidget, margins: tuple[int, int, int, int], spacing: int = 5) -> QHBoxLayout:
@@ -975,7 +1025,7 @@ class MainWindow(QMainWindow):
                 titles = {"tutor": "TukiTuki AI", "console": "Consola RISC-V",
                           "listing": "Ensamblador RV32I", "state": "Registros y memoria"}
                 key_action = self.builder_dock.panel.toggle_settings if key == "tutor" else None
-                window = self._floating[key] = FloatingPanel(self, titles[key], key_action)
+                window = self._floating[key] = FloatingPanel(self.root, titles[key], key_action, self.audio.play)
                 if key == "tutor":
                     window.setWindowIcon(self.builder_dock.panel.avatar)
                 window.dismissed.connect(lambda: self._restore_floating(key))
@@ -1203,6 +1253,9 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched, event) -> bool:
         if watched is self.root and event.type() == QEvent.Type.Resize and hasattr(self, "guide"):
             self._fit_timer.start()
+            for panel in self._floating.values():
+                if panel.isVisible():
+                    panel.clamp_to_parent()
             QTimer.singleShot(0, self, self._place_guide)
             self.toast.place()
             self._place_inspector()

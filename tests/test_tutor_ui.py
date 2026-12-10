@@ -60,7 +60,7 @@ def test_tutor_remains_visible_and_usable_during_clear_and_running(desk):
     dock.panel.prompt.setText("¿Qué hace add?")
     click(dock.panel.send)
     original = dock.panel.history.toPlainText()
-    assert "Referencia local" in original and not client.calls
+    assert "TukiTuki AI" in original and not client.calls
     click(window.show_clean)
     click(window.eraser)
     click(window.track.rows[0].body)
@@ -85,7 +85,7 @@ def test_tutor_remains_visible_and_usable_during_clear_and_running(desk):
     assert not tutor.busy and window.session.state == SessionState.PAUSED
     click(dock.asm_tab)
     click(dock.tutor_tab)
-    assert "Referencia local" in dock.panel.history.toPlainText()
+    assert "TukiTuki AI" in dock.panel.history.toPlainText()
 
 
 def test_accept_button_is_the_only_path_from_preview_to_program(desk):
@@ -194,7 +194,7 @@ def test_tutor_html_rendering_activity_and_exercise_card(desk):
     client.respond(answer("Propuesta lista."))
     assert "Propuesta" in dock.tutor_tab.text()
     click(dock.size_button)
-    assert not dock.panel.proposal.isVisible() and "Propuesta" in dock.tutor_tab.text()
+    assert dock.panel.proposal.isVisible() and not dock.panel.preview_rows.isVisible() and "Propuesta" in dock.tutor_tab.text()
 
     # Exercise card & goal chip feedback
     click(dock.panel.new_exercise)
@@ -229,3 +229,90 @@ def test_explain_step_uses_auto_tool_choice_and_continuation_omits_repeated_head
     assert "Primer bloque" in plain and "Tercer bloque" in plain
     click(dock.panel.new_chat)
     assert not dock.panel.history.toPlainText()
+
+
+def test_proposal_copy_button_and_permanent_history_clear(desk, monkeypatch):
+    window, client = desk
+    dock, tutor = window.builder_dock, window.tutor
+    panel = dock.panel
+    click(dock.tutor_tab)
+    assert tutor.configure(TEST_KEY, False)
+    assert not panel.history_button.isVisible()
+    assert panel.copy_code.text() == "Copiar último texto"
+
+    from app.backend.assistant.tools import SOURCE
+    assert not hasattr(panel, "mode")
+    assert panel.propose.isEnabled()
+    assert tutor.ask("Dame un programa que sume")
+    client.respond(tool_calls(call_tool(SOURCE, {
+        "source": "addi x1, x0, 4\naddi x2, x0, 5\nadd x3, x1, x2",
+        "mode": "replace",
+        "explanation_es": "Suma 4 y 5 en x3.",
+    })))
+    client.respond(answer("Revisa la propuesta."))
+    assert panel.proposal.isVisible() and panel.copy_proposal.isVisible()
+    assert panel.history_button.isVisible()
+
+    copied = []
+    clipboard = type("Clipboard", (), {"setText": staticmethod(copied.append)})()
+    monkeypatch.setattr(QApplication, "clipboard", lambda: clipboard)
+    click(panel.copy_proposal)
+    assert copied == ["addi x1, x0, 4\naddi x2, x0, 5\nadd x3, x1, x2"]
+
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    assert tutor.clear_history()
+    assert not panel.history_button.isVisible()
+    assert not panel.proposal.isVisible()
+    assert not panel.history.toPlainText()
+
+
+def test_long_reply_splits_without_repeating_tutor_header(desk):
+    window, client = desk
+    dock, tutor = window.builder_dock, window.tutor
+    click(dock.tutor_tab)
+    assert tutor.configure(TEST_KEY, False)
+    assert tutor.ask("Explica la ruta de datos completa")
+    long_text = (
+        "## Fase IF\n\n" + ("En IF se lee la instrucción desde IMEM usando el PC actual. " * 8).strip()
+        + "\n\n## Fase EX\n\n" + ("En EX la ALU opera con los registros leídos en ID y calcula el resultado. " * 8).strip()
+        + "\n\n## Fase WB\n\n" + ("En WB se escribe el resultado en el registro destino y avanza el PC. " * 8).strip()
+    )
+    client.respond(answer(long_text))
+    plain = dock.panel.history.toPlainText()
+    assert plain.count("TukiTuki AI") >= 2
+    assert "Fase IF" in plain and "Fase EX" in plain and "Fase WB" in plain
+
+    from app.backend.contracts import TutorMessage
+    dock.panel.history.add_message(TutorMessage("TukiTuki AI", "\n\n- **Orden importa**: primero `sw`."))
+    doc = dock.panel.history.document()
+    item_cur = doc.find("Orden importa", 0)
+    assert not item_cur.isNull()
+    assert item_cur.block().textList() is not None
+    assert item_cur.block().previous().text() == "TukiTuki AI"
+
+
+def test_markdown_headings_have_uniform_compact_size_and_no_raw_html(desk):
+    window, client = desk
+    dock, tutor = window.builder_dock, window.tutor
+    click(dock.tutor_tab)
+    assert tutor.configure(TEST_KEY, False)
+    assert tutor.ask("Resume los tamaños")
+    client.respond(answer("# Título H1\n\n## Título H2\n\n### Título H3\n\nTexto normal con `addi` y <b>crudo</b>."))
+
+    doc = dock.panel.history.document()
+    sizes = []
+    for label in ("Título H1", "Título H2", "Título H3"):
+        cur = doc.find(label, 0)
+        assert not cur.isNull()
+        sizes.append(cur.charFormat().fontPointSize())
+    assert sizes == [10.5, 10.5, 10.5]
+
+    normal = doc.find("Texto normal", 0)
+    assert normal.charFormat().fontPointSize() == 10.0
+    inline = doc.find("addi", 0)
+    assert inline.charFormat().fontPointSize() == 9.5
+    assert "<b>crudo</b>" not in dock.panel.history.toHtml() or "crudo" in dock.panel.history.toPlainText()
+    # Verificar que <b> no se interpretó como negrita HTML
+    raw_b = doc.find("crudo", 0)
+    assert not raw_b.isNull() and raw_b.charFormat().fontWeight() != QFont.Weight.Bold

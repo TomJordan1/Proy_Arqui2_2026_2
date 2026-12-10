@@ -96,7 +96,7 @@ def test_local_knowledge_and_unconfigured_queries_make_no_requests(tutor_fixture
     tutor, session, client, _ = tutor_fixture
     for spec in session.catalog():
         assert tutor.ask(f"¿Qué hace {spec.mnemonic.upper()}?")
-        assert tutor.transcript[-1].source == "Referencia local"
+        assert tutor.transcript[-1].source == "TukiTuki AI"
         assert spec.syntax in tutor.transcript[-1].text
     assert tutor.ask("¿Por qué x0 nunca cambia?")
     assert "cableado a cero" in tutor.transcript[-1].text
@@ -148,7 +148,7 @@ def test_failed_requests_leave_the_simulator_unchanged(tutor_fixture, code, stat
     assert tutor.ask("Describe la ejecución actual")
     client.fault(code)
     assert not tutor.busy and tutor.status == state
-    assert session.snapshot is before and tutor.transcript[-1].source == "TIKU"
+    assert session.snapshot is before and tutor.transcript[-1].source == "TukiTuki AI"
     assert tutor.ask("Describe el estado preparado")
 
 
@@ -256,7 +256,7 @@ def test_history_prioritizes_recent_turns_and_recovers_an_older_reference(tutor_
         client.respond(answer(f"Explicación breve del turno {n}." if n else "x17 recibe el servicio de ECALL."))
     tutor.ask("Retoma lo que dijiste acerca de x17")
     sent = client.calls[-1].payload["messages"]
-    assert len(sent) == 10 and sent[1]["content"] == "¿Qué hace el registro x17?"
+    assert len(sent) == 20 and sent[1]["content"] == "¿Qué hace el registro x17?"
     assert sent[-3]["content"] == "Explica los registros 8"
     assert len(tutor.transcript) == 19
 
@@ -289,8 +289,10 @@ def test_conceptual_reasoning_is_context_free_and_the_current_exchange_survives_
     prompt = "Explica por qué se representan enteros negativos con complemento a dos"
     assert tutor.ask(prompt)
     payload = client.calls[-1].payload
-    assert payload["thinking"]["type"] == "enabled" and "tools" not in payload
-    assert payload["messages"][-1] == {"role": "user", "content": prompt}
+    assert payload["thinking"]["type"] == "disabled"
+    assert DETAIL in [tool["function"]["name"] for tool in payload["tools"]]
+    assert prompt in payload["messages"][-1]["content"]
+    assert "Referencia interna de TIKU" in payload["messages"][-1]["content"]
     client.respond(answer("El complemento permite reutilizar el sumador."))
     tutor.flush_conversation()
     restarted_client = MockDeepSeek()
@@ -341,7 +343,7 @@ def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):
     assert client.calls[-1].payload["response_format"] == {"type": "json_object"}
     system = client.calls[-1].payload["messages"][0]["content"]
     assert "location y value como enteros JSON" in system
-    assert '"location":7,"value":23' in system
+    assert '"location":<0-31>,"value":<entero>' in system
     client.respond(answer(json.dumps({
         "title": "Suma", "statement": "Obtén el valor 12 en x3 al finalizar.",
         "goals": [{"kind": "register", "location": 3, "value": 12}],
@@ -387,3 +389,215 @@ def test_model_cannot_advance_or_mutate_the_simulator(tutor_fixture):
     assert "no está autorizada" in client.calls[-1].payload["messages"][-1]["content"]
     client.respond(answer("Pulsa Paso para avanzar la fase en TIKU."))
     assert session.snapshot == original
+
+
+def test_tools_by_mode_console_without_keyword_and_clear_history(tutor_fixture):
+    tutor, _session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    assert not tutor.has_history
+
+    # Siempre interactivo: envía DETAIL, SOURCE, ACTION + model_rules y permite tool calls
+    from app.backend.assistant.tools import ACTION, SOURCE
+    assert tutor.ask("holi") and tutor.ask("¿Qué tal?")
+    assert not client.calls
+    assert tutor.ask("¿Qué imprimió?")
+    payload = client.calls[-1].payload
+    assert [t["function"]["name"] for t in payload["tools"]] == [DETAIL, SOURCE, ACTION]
+    assert "Referencia interna de TIKU" in payload["messages"][-1]["content"]
+    # Permite scope="consola" sin la palabra literal "consola" en el prompt
+    client.respond(tool_calls(call_tool(DETAIL, {"scope": "consola"})))
+    tool_msg = json.loads(client.calls[-1].payload["messages"][-1]["content"])
+    assert "error" not in tool_msg and "salida" in tool_msg
+    client.respond(answer("No hay salida todavía."))
+
+    assert tutor.ask("Dame un programa que sume")
+    payload = client.calls[-1].payload
+    assert [t["function"]["name"] for t in payload["tools"]] == [DETAIL, SOURCE, ACTION]
+    assert payload["tool_choice"] == "auto"
+    assert "Catálogo único:" in payload["messages"][0]["content"]
+    client.respond(tool_calls(call_tool(SOURCE, {
+        "source": "addi x1, x0, 2\naddi x2, x0, 3\nadd x3, x1, x2",
+        "mode": "replace",
+        "explanation_es": "Suma 2 y 3 en x3.",
+    })))
+    client.respond(answer("Propuesta lista."))
+    assert tutor.preview is not None
+    assert tutor.preview.assembly_text == "addi x1, x0, 2\naddi x2, x0, 3\nadd x3, x1, x2"
+
+    # clear_history elimina conversación actual y archivada
+    tutor.flush_conversation()
+    tutor.new_conversation()
+    assert tutor.has_history and tutor._chat_log.archive_path.is_file()
+    assert tutor.clear_history()
+    assert not tutor.has_history
+    assert not tutor.transcript and not tutor.previous_transcript
+    assert not tutor._chat_log.path.exists() and not tutor._chat_log.archive_path.exists()
+    assert tutor.preview is None
+
+
+def test_memory_window_exercise_proposal_restart_and_study_preferences(tutor_fixture):
+    tutor, session, client, store = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+
+    # 1. Preferencias de estudio persistentes entre conversaciones
+    assert tutor.set_study_memory("Respuestas breves y paso a paso")
+    assert tutor.ask("Hola, ¿qué hace PC?")
+    assert "Respuestas breves y paso a paso" in client.calls[-1].payload["messages"][0]["content"]
+    client.respond(answer("El PC apunta a la instrucción actual."))
+
+    # 2. Ejercicio activo + pistas visibles en el snapshot de consulta
+    assert tutor.new_exercise("Practica una suma")
+    client.respond(answer('{"title":"Suma","statement":"Deja 7 en x1.","goals":[{"kind":"register","location":1,"value":7}]}'))
+    assert tutor.ask_hint()
+    client.respond(answer('{"hint_es":"Usa addi con x0."}'))
+    assert tutor.ask("¿Voy bien?")
+    user_payload = client.calls[-1].payload["messages"][-1]["content"]
+    assert '"ejercicio_activo"' in user_payload and '"pistas_dadas":1' in user_payload
+    client.respond(answer("Revisa x1."))
+
+    # 3. Propuesta aceptada/descartada registrada en _turns y reconstrucción segura tras fallo
+    assert tutor.ask("Propón una suma")
+    client.respond(tool_calls(call_tool("propose_assembly_preview", {
+        "source": "addi x1, x0, 7", "mode": "replace", "explanation_es": "Carga 7 en x1.",
+    })))
+    client.respond(answer("Propuesta lista."))
+    tutor.dismiss_preview(accepted=False)
+    assert any("Propuesta descartada" in a for _, a in tutor._turns)
+
+    # Fallo de red no desincroniza el emparejamiento tras reiniciar
+    assert tutor.ask("Consulta fallida")
+    client.fault("timeout")
+    tutor.flush_conversation()
+
+    restarted = AssistantController(SimulationFacade(session), MockDeepSeek(), store)
+    assert restarted.study_memory == "Respuestas breves y paso a paso"
+    assert all(q != "Consulta fallida" for q, _ in restarted._turns)
+    assert any("Propuesta descartada" in a for _, a in restarted._turns)
+
+    # 4. Ventana cronológica de 10 turnos + resumen para turnos más antiguos
+    restarted.configure(TEST_KEY, False)
+    for idx in range(12):
+        assert restarted.ask(f"Pregunta cronológica {idx}")
+        restarted._client.respond(answer(f"Respuesta {idx}."))
+    assert restarted.ask("Última consulta")
+    msgs = restarted._client.calls[-1].payload["messages"]
+    assert "Resumen de consultas anteriores" in msgs[1]["content"]
+    assert msgs[-3]["content"] == "Pregunta cronológica 11"
+    restarted._client.respond(answer("Ok."))
+    assert restarted.clear_study_memory() and restarted.study_memory == ""
+
+
+def test_consult_output_tokens_reply_splitting_and_restart_merge(tutor_fixture):
+    from app.backend.assistant.controller import split_reply_blocks
+
+    tutor, session, client, store = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    assert tutor.ask("Explica la instrucción ADDI con detalle")
+    assert client.calls[-1].payload["max_tokens"] == tutor.limits.output_tokens
+
+    short = "Respuesta breve."
+    assert split_reply_blocks(short) == (short,)
+
+    long_text = (
+        "## Introducción\n\n"
+        + ("Este párrafo explica el funcionamiento básico de la ALU y sus operandos en RV32I. " * 6).strip()
+        + "\n\n```asm\naddi x1, x0, 5\naddi x2, x1, 3\nadd x3, x1, x2\n```\n\n"
+        + "| Registro | Valor |\n|---|---|\n| x1 | 5 |\n| x2 | 8 |\n\n"
+        + "## Conclusión\n\n"
+        + ("Finalmente el resultado queda almacenado en el registro destino durante la fase WB. " * 6).strip()
+    )
+    blocks = split_reply_blocks(long_text)
+    assert len(blocks) >= 3
+    assert any("```asm\naddi x1, x0, 5\naddi x2, x1, 3\nadd x3, x1, x2\n```" in b for b in blocks)
+    assert any("| Registro | Valor |\n|---|---|\n| x1 | 5 |\n| x2 | 8 |" in b for b in blocks)
+
+    client.respond(answer(long_text))
+    assert len(tutor._turns) == 1
+    assert tutor._turns[0][1] == long_text
+    tutor.flush_conversation()
+
+    restarted = AssistantController(SimulationFacade(session), MockDeepSeek(), store)
+    assert len(restarted._turns) == 1
+    assert "```asm" in restarted._turns[0][1] and "Conclusión" in restarted._turns[0][1]
+
+
+def test_exercise_catalog_rotation_recent_exclusion_and_chat_routing(tutor_fixture):
+    tutor, _session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+
+    # Rechaza instrucciones fuera del catálogo nombrando la instrucción, y acepta pseudoinstrucciones
+    with pytest.raises(ProtocolError, match="mul"):
+        ResponseParser.exercise(
+            '{"title":"Mul","statement":"Multiplica 3 por 4 en x1.","goals":[{"kind":"register","location":1,"value":12}],'
+            '"allowed_instructions":["mul"]}'
+        )
+    valid = ResponseParser.exercise(
+        '{"title":"Máscara","statement":"Aplica una máscara en x1.","goals":[{"kind":"register","location":1,"value":3}],'
+        '"allowed_instructions":["li","andi","mv"],"solution_asm":"li x2, 7\\nandi x1, x2, 3"}'
+    )
+    assert valid.title == "Máscara"
+
+    # Bolsa barajada: cubre los 6 temas sin repetir antes de reiniciar la bolsa, y consume el tema aunque se cancele
+    from app.backend.assistant.controller import _EXERCISE_TOPICS
+    seen_topics = []
+    for _ in range(len(_EXERCISE_TOPICS)):
+        assert tutor.new_exercise()
+        prompt_text = client.calls[-1].payload["messages"][-1]["content"]
+        matched = next(t for t in _EXERCISE_TOPICS if t in prompt_text)
+        seen_topics.append(matched)
+        tutor.cancel()
+    assert len(set(seen_topics)) == len(_EXERCISE_TOPICS)
+
+    # Autocorrección silenciosa: primer intento inválido reintenta sin mostrar error y segundo intento válido triunfa
+    assert tutor.new_exercise()
+    client.respond(answer(
+        '{"title":"Malo","statement":"Usa mul.","goals":[{"kind":"register","location":1,"value":6}],'
+        '"allowed_instructions":["mul"]}'
+    ))
+    assert tutor.busy and tutor.status != TutorStatus.ERROR
+    retry_msg = client.calls[-1].payload["messages"][-1]["content"]
+    assert "mul" in retry_msg
+    client.respond(answer(
+        '{"title":"Resta base","statement":"Deja 5 en x2.","goals":[{"kind":"register","location":2,"value":5}],'
+        '"allowed_instructions":["addi","sub"],"solution_asm":"addi x1, x0, 8\\naddi x3, x0, 3\\nsub x2, x1, x3"}'
+    ))
+    assert not tutor.busy and tutor.transcript[-1].text == "**Resta base**\n\nDeja 5 en x2."
+
+    # Excluye ejercicios recientes en la siguiente petición
+    assert tutor.new_exercise()
+    second_call = client.calls[-1].payload["messages"]
+    assert "Resta base" in second_call[0]["content"]
+    client.respond(answer('{"title":"Bits bajos","statement":"Deja 1 en x3.","goals":[{"kind":"register","location":3,"value":1}]}'))
+
+    # Enruta pedidos de ejercicio por chat a new_exercise()
+    assert tutor.ask("Dame un reto de bucles")
+    routed = client.calls[-1].payload
+    assert routed.get("response_format") == {"type": "json_object"}
+    assert "bucles" in routed["messages"][-1]["content"].casefold()
+    client.respond(answer('{"title":"Contador","statement":"Cuenta hasta 4 en x4.","goals":[{"kind":"register","location":4,"value":4}]}'))
+    assert tutor.exercise is not None and tutor.exercise.title == "Contador"
+
+
+def test_long_list_without_blank_lines_and_intro_with_code_structure():
+    from app.backend.assistant.controller import split_reply_blocks
+
+    # Lista larga (~1200 chars) sin \n\n se trocea en varios bloques
+    items = "\n".join(
+        f"- Paso {i}: carga el valor {i * 10} en el registro correspondiente y verifica el resultado en la ALU."
+        for i in range(1, 14)
+    )
+    assert len(items) > 1100 and "\n\n" not in items
+    list_blocks = split_reply_blocks(items)
+    assert len(list_blocks) >= 3
+    assert all(len(b) <= 500 for b in list_blocks)
+
+    # Línea introductoria seguida inmediatamente por un bloque de código queda junto a la estructura
+    intro_and_code = (
+        "Ejemplo de bucle en RV32I:\n"
+        "```asm\naddi x1, x0, 0\naddi x2, x0, 5\nbucle:\naddi x1, x1, 1\nbne x1, x2, bucle\n```\n"
+        + ("Después de completar las cinco iteraciones del bucle, el registro x1 alcanza el valor 5 y el programa continúa con la siguiente instrucción secuencial. " * 4).strip()
+    )
+    blocks = split_reply_blocks(intro_and_code)
+    assert len(blocks) >= 2
+    assert "Ejemplo de bucle en RV32I:" in blocks[0] and "```asm" in blocks[0]
+    assert "Después de completar" in blocks[1]
