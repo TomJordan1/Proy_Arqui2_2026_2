@@ -7,8 +7,10 @@ from app.backend.contracts import (
     DATA_BASE, DATA_SIZE, MAX_INSTRUCTIONS, WORD_MASK, ExerciseGoal, Mnemonic,
     Operand, ProgramDraft, ProposalPreview, SimulationView, TileNode, TutorExercise,
 )
-from app.backend.core.assembler import parse_assembly_to_draft
+from app.backend.core.assembler import Program, parse_assembly_to_draft
 from app.backend.core.catalog import INSTRUCTION_CATALOG
+from app.backend.core.cpu import Cpu, CpuFault
+from app.backend.core.environment import ConsoleWait
 from app.backend.session.session_manager import SimulationFacade
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}", re.ASCII)
@@ -217,6 +219,34 @@ class ResponseParser:
             goals.append(ExerciseGoal(kind, location, expected))
         if len({(goal.kind, goal.location) for goal in goals}) != len(goals):
             raise ProtocolError("Se recibieron objetivos duplicados.")
+        if solution_asm is not None and facade is not None:
+            program = Program(1, listing.rows, parsed.draft.data)
+            cpu = Cpu(program)
+            for _ in range(512):
+                try:
+                    if cpu.step() is None:
+                        break
+                except ConsoleWait:
+                    break
+                except CpuFault as fault:
+                    raise ProtocolError(f"solution_asm falló en ejecución: {fault.diagnostic.message}") from fault
+            else:
+                raise ProtocolError("solution_asm no terminó dentro del límite de 512 pasos.")
+            snap = cpu.snapshot
+            for goal in goals:
+                if goal.kind == "register":
+                    actual = snap.registers[goal.location]
+                    if actual != goal.value:
+                        raise ProtocolError(
+                            f"solution_asm dejó x{goal.location}={actual} en vez de {goal.value}."
+                        )
+                else:
+                    offset = goal.location - DATA_BASE
+                    actual = int.from_bytes(snap.memory[offset:offset + 4], "little")
+                    if actual != goal.value:
+                        raise ProtocolError(
+                            f"solution_asm dejó [0x{goal.location:04X}]={actual} en vez de {goal.value}."
+                        )
         return TutorExercise(title, statement, tuple(goals))
 
     @staticmethod

@@ -601,3 +601,44 @@ def test_long_list_without_blank_lines_and_intro_with_code_structure():
     assert len(blocks) >= 2
     assert "Ejemplo de bucle en RV32I:" in blocks[0] and "```asm" in blocks[0]
     assert "Después de completar" in blocks[1]
+
+
+def test_runtime_dry_run_rejects_bad_dmem_base_in_exercise_and_proposal(tutor_fixture):
+    tutor, session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    facade = SimulationFacade(session)
+
+    # 1. Ejercicio con sw x7, 0(x0) falla en dry-run por E_DATA_RANGE y se autocorrige silenciosamente
+    assert tutor.new_exercise("Memoria DMEM")
+    client.respond(answer(
+        '{"title":"DMEM malo","statement":"Guarda 25 en 0x1000.","goals":[{"kind":"memory","location":4096,"value":25}],'
+        '"solution_asm":"addi x7, x0, 25\\nsw x7, 0(x0)"}'
+    ))
+    assert tutor.busy and tutor.status != TutorStatus.ERROR
+    assert "0x1000" in client.calls[-1].payload["messages"][-1]["content"]
+    client.respond(answer(
+        '{"title":"DMEM correcto","statement":"Guarda 25 en 0x1000.","goals":[{"kind":"memory","location":4096,"value":25}],'
+        '"solution_asm":"lui x10, 0x1\\naddi x7, x0, 25\\nsw x7, 0(x10)"}'
+    ))
+    assert not tutor.busy and tutor.exercise is not None and tutor.exercise.title == "DMEM correcto"
+
+    # 2. propose_assembly_preview rechaza sw x7, 0(x0) y ecall con a7=0 antes de mostrar propuesta
+    from app.backend.assistant.tools import ToolHandlers
+    handlers = ToolHandlers(facade)
+    view = facade.capture()
+    bad_mem = handlers.propose_source({
+        "source": "addi x7, x0, 25\nsw x7, 0(x0)", "mode": "replace", "explanation_es": "Prueba.",
+    }, view)
+    assert bad_mem.preview is None and bad_mem.data["valida"] is False
+    assert bad_mem.data["diagnosticos"][0]["codigo"] == "E_DATA_RANGE"
+
+    bad_ecall = handlers.propose_source({
+        "source": "addi x5, x0, 1\necall", "mode": "replace", "explanation_es": "Prueba.",
+    }, view)
+    assert bad_ecall.preview is None and bad_ecall.data["valida"] is False
+    assert bad_ecall.data["diagnosticos"][0]["codigo"] == "E_ECALL"
+
+    good_mem = handlers.propose_source({
+        "source": "lui x10, 0x1\naddi x7, x0, 25\nsw x7, 0(x10)", "mode": "replace", "explanation_es": "Guarda 25.",
+    }, view)
+    assert good_mem.preview is not None and "Edición validada" in good_mem.data["estado"]

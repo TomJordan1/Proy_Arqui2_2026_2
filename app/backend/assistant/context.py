@@ -17,9 +17,10 @@ _FIXED = {
     "little endian": "En little-endian, la dirección más baja almacena el byte menos significativo. "
                      "Por ejemplo, la palabra 0x00000123 ocupa los bytes 23 01 00 00.",
 }
-_MAP = ("TIKU usa x0 a x31, IMEM 0x0000–0x03FF y DMEM little-endian 0x1000–0x13FF, "
-        "con palabras alineadas a 4 bytes y módulo 2³². Los saltos directos usan etiquetas, "
-        "JALR pone a cero el bit 0 y un salto tomado exige una instrucción cargada. "
+_MAP = ("TIKU usa x0 a x31, IMEM 0x0000–0x03FF y DMEM little-endian 0x1000–0x13FF (4096–5116), "
+        "con palabras alineadas a 4 bytes y módulo 2³². El inmediato de lw/sw es de 12 bits (-2048..2047): "
+        "NUNCA uses lw/sw con base x0 (0(x0) apunta a 0x0000 y falla con E_DATA_RANGE); carga primero la base en un registro con lui rd, 0x1 (0x1000) o li rd, 0x1000. "
+        "Los saltos directos usan etiquetas, JALR pone a cero el bit 0 y un salto tomado exige una instrucción cargada. "
         "ECALL usa a7 (x17) y servicios educativos 1, 4, 5, 8, 10, 11 y 12 (añade sus argumentos en a0/a1). "
         "Un ecall con a7=0 falla en ejecución (E_ECALL): para salir con ecall pon siempre li a7, 10 antes, o termina sin ecall. "
         "Al generar texto ASM puedes usar li, la, mv, j, nop, ret y directivas .data, .text, .asciz, .space y .word. "
