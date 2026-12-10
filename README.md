@@ -40,7 +40,7 @@ Se requiere **Windows 10 x64 desde la versión 1809 o Windows 11 x64**, una carp
 
 El simulador, la consola, la guía y los comandos locales de TukiTuki AI funcionan sin Internet ni clave. Las consultas conectadas y la consulta de saldo requieren Internet y una clave de DeepSeek.
 
-Si se interrumpe una descarga, restablece el acceso a GitHub y PyPI y vuelve a abrir el instalador. Si falla el empaquetado, cierra TIKU y comprueba el espacio y los permisos de la carpeta. La ventana indica la etapa que falló y el diagnóstico queda en `build\instalacion.log`.
+Si se interrumpe una descarga, restablece el acceso a GitHub y PyPI y vuelve a abrir el instalador. Si falla el empaquetado, cierra TIKU y comprueba el espacio y los permisos de la carpeta. Si Windows indica que la ruta es demasiado larga, vuelve a clonar o extraer en una carpeta más corta de tu perfil. La ventana identifica la etapa y el diagnóstico queda en `build\instalacion.log`.
 
 **Desarrollo:** `scripts/tiku.ps1` prepara el entorno, ejecuta TIKU desde el código, corre pytest y empaqueta el ejecutable. [Comandos, versiones y diagnóstico](scripts/README.md)
 

@@ -38,6 +38,7 @@ Para autorizar la descarga de Python desde la terminal, usa *-Accion instalar -I
 | --- | --- |
 | Falta Python compatible | Vuelve a abrir el BAT y autoriza la descarga con **S**. |
 | Falló una descarga | Comprueba el acceso a GitHub o PyPI según la etapa, el espacio libre y reintenta. |
+| Windows indica que la ruta es demasiado larga | Clona de nuevo o vuelve a extraer el ZIP en una carpeta corta de tu perfil, por ejemplo en *%USERPROFILE%\TIKU*. Después abre el BAT en esa copia. |
 | El entorno local se dañó | Vuelve a abrir el BAT. Si *.venv* es incompatible, el flujo automático conserva el anterior como *.venv-anterior-…* y crea uno nuevo. Si falla la importación de un paquete, intenta reinstalar los requisitos. |
 | Falta un recurso | Confirma que la copia incluye *app*, *public*, *scripts*, *pyproject.toml* y *requirements.txt*. Si abriste un ZIP, extrae todos sus archivos. |
 | El EXE está bloqueado | Cierra TIKU, comprueba los permisos de la carpeta y vuelve al BAT. |

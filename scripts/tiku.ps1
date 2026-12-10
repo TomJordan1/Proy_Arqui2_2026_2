@@ -222,7 +222,7 @@ try {
         if ($hayEntorno) { Write-Host "Reutilizando Python del entorno: $pythonTiku" }
         else { Write-Host "Python: $elegido" }
 
-        Show-TikuStage 3 'Configurando el entorno' 'Comprueba los permisos de la carpeta y que Python no este en uso.'
+        Show-TikuStage 3 'Configurando el entorno' 'Comprueba los permisos. Si la ruta es larga, clona o extrae TIKU en una carpeta corta de tu perfil y reintenta.'
         if (-not $hayEntorno) {
             if (Test-Path -LiteralPath $Entorno) {
                 $anterior = Get-Item -Force -LiteralPath $Entorno
@@ -235,13 +235,13 @@ try {
                 Rename-Item -LiteralPath $Entorno -NewName $respaldo
                 Write-Host "Entorno anterior conservado en $respaldo."
             }
-            & $elegido -I -m venv $Entorno
+            Invoke-TikuNative $elegido @('-I', '-m', 'venv', $Entorno)
             if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear el entorno virtual.' }
         } else {
             Write-Host "Reutilizando $Entorno"
         }
 
-        Show-TikuStage 4 'Instalando dependencias' 'Comprueba la conexion a PyPI y el espacio disponible. Puedes reintentar.'
+        Show-TikuStage 4 'Instalando dependencias' 'Comprueba el acceso a PyPI y el espacio disponible. Si Windows indica que la ruta es larga, usa una carpeta mas corta.'
         & $pythonTiku -I -m pip --version 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { Invoke-TikuPython -I -m ensurepip }
         $pipTiku = @('-I', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--no-input',

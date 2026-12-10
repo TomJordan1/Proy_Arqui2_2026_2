@@ -8,6 +8,7 @@ La entrega conserva la implementación del equipo de `1e80a39`. El 10 de diciemb
 | --- | --- |
 | Rechazar la descarga inicial | Código 1 en «Preparando Python», con diagnóstico y sin EXE. |
 | Primera instalación | Se descargó uv 0.11.25, se verificó su ZIP con SHA-256 y se obtuvo CPython 3.12.13 x64. pip descargó los requisitos en el entorno local y confirmó su consistencia con `pip check`. |
+| ZIP publicado | Se descargó el ZIP del commit `943cf70` desde GitHub y se extrajo sin metadatos Git. Una ruta de 185 caracteres impidió cargar un módulo de Python al crear el entorno. Una extracción limpia en una carpeta de ruta más corta generó el EXE y pasó la comprobación de contenido. Se verificó también que el instalador revisado ofrece esa solución al reproducir el fallo. |
 | Empaquetado y arranque | PyInstaller 6.22.3 generó un PE x64. La comprobación de contenido confirmó Python, Qt para Windows, TLS, multimedia, SVG y 49 módulos propios. Responder **S** al aviso final abrió la ventana de TIKU. |
 | Segunda instalación | Se reutilizó `.venv`, sin volver a descargar las dependencias. Se reconstruyó el EXE. |
 | Recuperar el entorno | Al simular un `pyvenv.cfg` ausente, el BAT conservó el entorno anterior y creó otro con el mismo CPython local. |
