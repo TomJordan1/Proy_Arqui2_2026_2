@@ -279,6 +279,7 @@ class Toast(QFrame):
         line.setContentsMargins(11, 6, 8, 6)
         line.setSpacing(8)
         self.label = QLabel()
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setMaximumWidth(390)
         self.label.setWordWrap(True)
         self.undo = QPushButton("Deshacer")

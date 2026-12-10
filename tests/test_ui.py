@@ -3,11 +3,12 @@ from time import perf_counter
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QColor, QMouseEvent, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from app.backend.contracts import BlockId, Mnemonic, SessionState as State
+from app.backend.storage.programs import ProgramRepository
 from app.frontend.datapath.geometry import NODES, WIRES
 from app.main import create_window
 
@@ -16,8 +17,8 @@ LEFT = Qt.MouseButton.LeftButton
 
 @pytest.fixture
 def window(qapp, tmp_path, monkeypatch):
-    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Discard)
     widget = create_window(tmp_path / "programs", sound=False)
+    monkeypatch.setattr(widget, "_confirm_program", lambda *args: QMessageBox.StandardButton.Discard)
     widget.resize(1280, 720)
     widget.show()
     QTest.qWait(45)
@@ -206,6 +207,81 @@ def test_library_persistence_and_invalid_edit_recovery(window, tmp_path, monkeyp
     assert window.session.snapshot.registers[3] == 21
     click(window.reset)
     assert window.session.snapshot.registers[3] == 0
+
+
+def test_program_management_keeps_examples_and_unsaved_edits(window, tmp_path, monkeypatch):
+    store = ProgramRepository(tmp_path / "programs")
+    title_sequence = iter(("Copia del ejemplo", "Trabajo", "Renombrado"))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kwargs: (next(title_sequence), True))
+    built_in = window.program_id
+    original = window.session.draft
+    assert window.delete.isVisible() and not window.delete.isEnabled()
+    assert not window.rename_program.isEnabled()
+    window._delete_program()
+    assert window.program_id == built_in and store.list() == ()
+    window.duplicate_program.trigger()
+    copy = window.program_id
+    assert copy != built_in and store.load(copy).draft.tiles == original.tiles
+    assert window.delete.isEnabled() and window.rename_program.isEnabled()
+
+    click(window.new)
+    click(window.library.buttons[Mnemonic.ADDI])
+    click(window.save)
+    active = window.program_id
+    saved = store.load(active).draft.tiles
+    click(window.library.buttons[Mnemonic.ADDI])
+    window.rename_program.trigger()
+    assert len(window.session.draft.tiles) == 2
+    assert window.session.draft.title == "Renombrado" and store.load(active).draft.tiles == saved
+    assert window.programs.currentText() == "Renombrado"
+
+    checks = []
+    options = QMessageBox.StandardButton
+
+    def refuse(title, message, labels, default):
+        checks.append((title, message))
+        assert default == options.No and labels[options.No] == "Cancelar"
+        return options.No
+
+    monkeypatch.setattr(window, "_confirm_program", refuse)
+    click(window.delete)
+    assert "«Renombrado»" in checks[0][1] and "sin guardar" in checks[0][1]
+    assert window.program_id == active and len(store.list()) == 2
+    monkeypatch.setattr(window, "_confirm_program", lambda *args: options.Yes)
+    click(window.delete)
+    assert not window.program_id and window.programs.findData(active) == -1
+    assert [item.program_id for item in ProgramRepository(tmp_path / "programs").list()] == [copy]
+    window._choose_program(window.programs.findData(copy))
+    assert window.session.draft.tiles == original.tiles
+    window._choose_program(window.programs.findData(built_in))
+    assert window.session.draft == original
+
+
+def test_program_popup_keeps_dark_text_on_light_rows_with_an_os_dark_palette(window, qapp):
+    saved = qapp.palette()
+    dark = QPalette(saved)
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText, QPalette.ColorRole.ButtonText):
+        dark.setColor(role, QColor("#E2E8F0"))
+    dark.setColor(QPalette.ColorRole.Base, QColor("#111216"))
+    dark.setColor(QPalette.ColorRole.Window, QColor("#111216"))
+    qapp.setPalette(dark)
+    try:
+        window.programs.showPopup()
+        QTest.qWait(55)
+        view = window.programs.view()
+        row = view.visualRect(window.programs.model().index(window.programs.currentIndex() + 1, 0))
+        pixmap = view.viewport().grab()
+        scale = pixmap.devicePixelRatio()
+        image = pixmap.toImage().copy(int(7 * scale), int((row.y() + 3) * scale),
+                                      int(105 * scale), int((row.height() - 6) * scale))
+        ink = sum(image.pixelColor(x, y).lightness() < 85
+                  for x in range(image.width()) for y in range(image.height()))
+        light = sum(image.pixelColor(x, y).lightness() > 235
+                    for x in range(image.width()) for y in range(image.height()))
+        assert ink > 15 and light > image.width() * image.height() * 0.65
+    finally:
+        window.programs.hidePopup()
+        qapp.setPalette(saved)
 
 
 def test_actual_qtimer_run_limit_and_pause(window, tmp_path):

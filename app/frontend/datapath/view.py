@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import hypot
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem, QGraphicsPathItem, QGraphicsPolygonItem, QGraphicsScene,
     QGraphicsSimpleTextItem, QGraphicsView,
@@ -71,18 +71,18 @@ _BLOCK_STYLES = {
     key: (
         QPen(QColor(node.accent), 2.4),
         QPen(QColor(node.accent).lighter(120), 2.4),
-        QPen(QColor(node.accent).darker(145), 1.5),
+        QPen(QColor("#657892"), 1.5),
         QColor(node.fill),
         QColor(QColor(node.fill).red(), QColor(node.fill).green(), QColor(node.fill).blue(), 110),
         QColor(node.accent).lighter(130),
-        QColor(node.accent).darker(135),
+        QColor(node.accent).lighter(110),
     )
     for key, node in NODES.items()
 }
 _TITLE_ACTIVE = QColor("#E2E8F0")
-_TITLE_DIM = QColor("#64748B")
+_TITLE_DIM = QColor("#B8C7DC")
 _EXTRA_ACTIVE = QColor("#94A3B8")
-_EXTRA_DIM = QColor("#475569")
+_EXTRA_DIM = QColor("#A6B7CE")
 _PC_WB_ACTIVE = QColor("#34D399").lighter(130)
 
 
@@ -151,6 +151,7 @@ class DatapathView(QGraphicsView):
         self._wires: dict[str, WireItems] = {}
         self._blocks: dict[BlockId, BlockItems] = {}
         self._leds: dict[str, LedItems] = {}
+        self._led_styles: dict[str, tuple[bool, bool, bool]] = {}
         self._stage_items: list[QGraphicsPathItem] = []
         self._stage_labels: list[QGraphicsSimpleTextItem] = []
         self._pulse_strength: dict[BlockId, float] = {k: 0.0 for k in NODES}
@@ -226,7 +227,7 @@ class DatapathView(QGraphicsView):
             result.setFont(_font(11 if key != BlockId.MUXPC else 9, mono=True, bold=True))
             extra = QGraphicsSimpleTextItem(shape)
             extra.setFont(_font(9.5, mono=True))
-            extra.setBrush(QColor("#94A3B8"))
+            extra.setBrush(_EXTRA_ACTIVE)
             self._blocks[key] = BlockItems(shape, title, result, extra)
 
             anim = QVariantAnimation(self)
@@ -272,27 +273,31 @@ class DatapathView(QGraphicsView):
             items.line.setPen(pen)
 
     def render_state(self, trace: StepTrace | None, phase: int, pc: int, packet_ms: int) -> None:
+        previous_phase = self.phase
         new_phase = trace is not self.trace or phase != self.phase
         new_pc = pc != self.pc
         self.trace, self.phase, self.pc = trace, phase, pc
         if not new_phase and not new_pc:
-            for key in self._blocks:
-                self._style_block(key)
-            self._style_leds(trace.signals if trace else ControlSignals())
             return
 
         phase_trace = trace.phases[phase] if trace is not None and phase >= 0 else None
         self._active = set(phase_trace.active_blocks) if phase_trace else set()
+        previous_wires = self._active_wires
         self._active_wires = set(phase_trace.active_buses) if phase_trace else set()
 
-        if new_phase:
+        if phase != previous_phase:
             for index, (item, label) in enumerate(zip(self._stage_items, self._stage_labels)):
+                if previous_phase >= -1 and index not in (phase, previous_phase):
+                    continue
                 is_cur = index == phase
                 item.setPen(QPen(QColor(56, 189, 248, 125) if is_cur else QColor(51, 65, 85, 115), 1.4))
                 item.setBrush(QColor(56, 189, 248, 22) if is_cur else QColor(30, 41, 59, 72))
-                label.setBrush(QColor("#BAE6FD" if is_cur else "#64748B"))
+                label.setBrush(QColor("#BAE6FD" if is_cur else "#A6B7CE"))
 
-            for key, items in self._wires.items():
+        if new_phase:
+            changed_wires = self._wires if previous_phase == -2 else previous_wires ^ self._active_wires
+            for key in changed_wires:
+                items = self._wires[key]
                 wire = WIRES[key]
                 active = key in self._active_wires
                 color = QColor(wire.color if active else "#64748B")
@@ -368,10 +373,15 @@ class DatapathView(QGraphicsView):
             on = getattr(signals, field)
             selected = self.selected == key
             hovered = self._hovered == key
+            style = (on, selected, hovered)
+            if self._led_styles.get(key) == style:
+                continue
+            self._led_styles[key] = style
             led.box.setBrush(QColor("#0F172A" if on else "#1E293B"))
             border_color = QColor("#FBBF24") if (selected or hovered) else QColor(accent if on else "#334155")
             led.box.setPen(QPen(border_color, 1.8 if selected else (1.4 if hovered or on else 1.0)))
-            led.dot.setBrush(QColor(accent if on else "#475569"))
+            led.dot.setBrush(QColor(accent) if on else QBrush(Qt.BrushStyle.NoBrush))
+            led.dot.setPen(QPen(Qt.PenStyle.NoPen) if on else QPen(QColor("#A6B7CE"), 1.1))
             if on:
                 halo_col = QColor(accent)
                 halo_col.setAlpha(85)
@@ -396,7 +406,8 @@ class DatapathView(QGraphicsView):
     def _set_block_text(self, key: BlockId, main: str, extra: str) -> None:
         pc_wb = key == BlockId.PC and self.phase == 3
         sig = (main, extra, pc_wb)
-        if self._block_texts.get(key) == sig:
+        previous = self._block_texts.get(key)
+        if previous == sig:
             return
         self._block_texts[key] = sig
         items = self._blocks[key]
@@ -404,8 +415,9 @@ class DatapathView(QGraphicsView):
         center = x + w / 2 + (9 if key == BlockId.ALU else 0)
         top = y + (43 if key == BlockId.ALU else 43 if key == BlockId.MUXWB else 14 if key == BlockId.MUXPC else 28)
         for index, (item, text) in enumerate(((items.primary, main), (items.secondary, extra))):
-            item.setText(QFontMetricsF(item.font()).elidedText(text, Qt.TextElideMode.ElideRight, w - 15))
-            _center(item, center, top + 16 * index)
+            if previous is None or previous[index] != text:
+                item.setText(QFontMetricsF(item.font()).elidedText(text, Qt.TextElideMode.ElideRight, w - 15))
+                _center(item, center, top + 16 * index)
         if pc_wb:
             items.primary.setBrush(_PC_WB_ACTIVE)
         else:

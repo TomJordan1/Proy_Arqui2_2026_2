@@ -6,6 +6,7 @@ from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
 from PySide6.QtTest import QTest
 
 from app.backend.assistant.deepseek_client import DeepSeekClient
+from app.backend.assistant.response_parser import ResponseParser
 
 
 class Reply(QObject):
@@ -50,6 +51,11 @@ class Reply(QObject):
         self.done = True
         self.readyRead.emit()
         self.finished.emit()
+
+    def push(self, body):
+        self.status = 200
+        self.body = body
+        self.readyRead.emit()
 
 
 class NetworkMock(QObject):
@@ -124,3 +130,45 @@ def test_timeout_and_cancel_release_request(api):
     assert reply.aborted
     QTest.qWait(110)
     assert not received and errors == [(job, "timeout")]
+
+
+def sse_event(delta=None, *, finish=None, usage=None):
+    choice = {"index": 0, "delta": delta or {}, "finish_reason": finish}
+    event = {"choices": [choice] if usage is None else [], "usage": usage}
+    return b"data: " + json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\r\n\r\n"
+
+
+def test_stream_emits_complete_events_and_reports_usage(api):
+    client, requests, received, errors = api
+    fragments = []
+    client.progress.connect(lambda job, text: fragments.append((job, text)))
+    job = client.post_chat("ficticia", {"stream": True})
+    request, _, reply = requests[-1]
+    event = sse_event({"content": "**Instrucción**"})
+    split = event.index("ó".encode()) + 1
+    reply.push(event[:split])
+    assert fragments == [] and received == []
+    reply.push(event[split:])
+    assert fragments == [(job, "**Instrucción**")]
+    usage = {"prompt_tokens": 37, "completion_tokens": 5, "total_tokens": 42}
+    reply.resolve(200, sse_event(finish="stop") + sse_event(usage=usage) + b"data: [DONE]\n\n")
+    assert request.rawHeader("Accept") == b"text/event-stream"
+    assert received[-1][1]["usage"] == usage and not errors
+    assert ResponseParser.completion(received[-1][1]).text == "**Instrucción**"
+
+
+def test_stream_collects_tool_fragments_and_rejects_incomplete_stream(api):
+    client, requests, received, errors = api
+    job = client.post_chat("ficticia", {"stream": True})
+    reply = requests[-1][2]
+    tool = {"index": 0, "id": "call_1", "type": "function",
+            "function": {"name": "get_simulator_detail", "arguments": '{"scope":'}}
+    reply.push(sse_event({"tool_calls": [tool]}))
+    more = {"index": 0, "function": {"arguments": '"estado"}'}}
+    reply.resolve(200, sse_event({"tool_calls": [more]}) + sse_event(finish="tool_calls") + b"data: [DONE]\n\n")
+    assert received[-1][0] == job and not errors
+    result = ResponseParser.completion(received[-1][1])
+    assert json.loads(result.calls[0].arguments) == {"scope": "estado"}
+    bad_job = client.post_chat("ficticia", {"stream": True})
+    requests[-1][2].resolve(200, sse_event(finish="stop"))
+    assert errors == [(bad_job, "response")]

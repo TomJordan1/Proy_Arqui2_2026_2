@@ -1,11 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 
 import pytest
 from PySide6.QtCore import QObject, Signal
 
-from app.backend.assistant.context import ContextManager, split_response_chunks
 from app.backend.assistant.controller import AssistantController
+from app.backend.assistant.context import compact_json
 from app.backend.assistant.credentials import CredentialStore
 from app.backend.assistant.deepseek_client import ApiFailure, MODEL
 from app.backend.assistant.response_parser import ProtocolError, ResponseParser
@@ -27,6 +27,7 @@ class Call:
 class MockDeepSeek(QObject):
     completed = Signal(int, object)
     failed = Signal(int, object)
+    progress = Signal(int, str)
 
     def __init__(self):
         super().__init__()
@@ -59,7 +60,8 @@ class MockDeepSeek(QObject):
 
 
 def answer(text):
-    return {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}]}
+    return {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": text}}],
+            "usage": {"prompt_tokens": 240, "completion_tokens": 24, "total_tokens": 264}}
 
 
 def call_tool(name, data, call_id="call_1"):
@@ -164,21 +166,20 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     assert payload["model"] == MODEL and payload["thinking"]["type"] == "disabled"
     assert payload["tool_choice"]["function"]["name"] == DETAIL
     text = payload["messages"][-1]["content"]
-    assert '"fase":"ID"' in text and '"pc_visible":"0x0000"' in text and '"memoria_no_nula"' not in text
-    assert '"registros_no_nulos":{"x1":7}' in text
-    assert '"0x0000: addi x1, x0, 7"' in text
+    assert '"fase":"ID"' in text and '"pc_visible":"0x0000"' in text and '"memoria_relevante":{}' in text
+    assert '"registros_relevantes":{"x1":7,"x0":0}' in text
     session.step_phase()
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "historial", "params": {"last_n": 8}}),
                               call_tool(DETAIL, {"scope": "memoria", "params": {"start": 4100, "words": 1}}, "c2")))
     followup = client.calls[-1].payload
-    assert followup["tool_choice"] == "none"
+    assert "tools" not in followup
     assert [m["tool_call_id"] for m in followup["messages"][-2:]] == ["call_1", "c2"]
     recent, memory = [json.loads(m["content"]) for m in followup["messages"][-2:]]
     assert [item["paso"] for item in recent["historial"]] == [1]
     assert memory["memoria"] == [{"direccion": "0x1004", "bytes_le": "00 00 00 00", "palabra": 0}]
     client.respond(answer("En el paso 1, x1 recibió 7 y la fase ID conserva el PC en 0x0000."))
     assert observed == [DETAIL, DETAIL]
-    assert tutor.transcript[-1].source == "Tutor TIKU"
+    assert tutor.transcript[-1].source == "DeepSeek"
     assert "paso 1, versión 1" in tutor.transcript[-2].text
     assert session.snapshot.step == 3
 
@@ -189,7 +190,7 @@ def test_two_tool_calls_is_a_hard_limit_within_one_turn(tutor_fixture):
     tutor.ask("Dame detalle del PC")
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c1")))
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c2")))
-    assert len(client.calls) == 3 and client.calls[-1].payload["tool_choice"] == "none"
+    assert len(client.calls) == 3 and "tools" not in client.calls[-1].payload
     client.respond(tool_calls(call_tool(DETAIL, {"scope": "estado"}, "c3")))
     assert tutor.status == TutorStatus.ERROR and len(client.calls) == 3
 
@@ -247,30 +248,61 @@ def test_cancel_and_old_completion_do_not_mutate_new_turn(tutor_fixture):
     assert not any("Texto atrasado" in item.text for item in tutor.transcript)
 
 
-def test_history_sends_four_prior_turns_at_most_and_notifies_trim_once(tutor_fixture):
+def test_history_sends_six_prior_turns_at_most(tutor_fixture):
     tutor, _session, client, _ = tutor_fixture
     tutor.configure(TEST_KEY, False)
-    for n in range(7):
+    for n in range(9):
         tutor.ask(f"Explica los registros {n}")
         client.respond(answer(f"Explicación breve del turno {n}."))
     tutor.ask("Revisa el estado actual")
     sent = client.calls[-1].payload["messages"]
-    assert len(sent) == 10 and sent[1]["content"] == "Explica los registros 3"
-    trim_notices = [m for m in tutor.transcript if "Para ahorrar tokens" in m.text]
-    assert len(trim_notices) == 1
+    assert len(sent) == 14 and sent[1]["content"] == "Explica los registros 3"
+    assert len(tutor.transcript) == 19
 
-    tutor.reset_conversation()
-    assert not tutor._turns and not tutor._trimmed_notified
-    assert "Memoria de la conversación reiniciada" in tutor.transcript[-1].text
 
-    for n in range(5):
-        tutor.ask(f"Nueva consulta {n}")
-        client.respond(answer(f"Respuesta {n}."))
-    trim_notices = [m for m in tutor.transcript if "Para ahorrar tokens" in m.text]
-    assert len(trim_notices) == 2
+def test_budget_blocks_followup_and_clearing_chat_keeps_charges(tutor_fixture):
+    tutor, session, client, store = tutor_fixture
+    assert tutor.configure(TEST_KEY, False)
+    assert tutor.configure_limits(replace(tutor.limits, daily_tokens=4200, output_tokens=256))
+    assert tutor.ask("Interpreta la captura actual", preferred=DETAIL)
+    payload = client.calls[-1].payload
+    assert payload["max_tokens"] == 256
+    assert len(compact_json(payload).encode("utf-8")) < tutor.limits.input_tokens
+    result = tool_calls(call_tool(DETAIL, {"scope": "estado"}))
+    result["usage"] = {"prompt_tokens": 4000, "completion_tokens": 70, "total_tokens": 4070}
+    client.respond(result)
+    assert not tutor.busy and len(client.calls) == 1
+    assert "presupuesto diario" in tutor.notice
+    assert tutor.daily_usage.total == 4070 == tutor.session_usage.total
+    tutor.new_conversation()
+    assert tutor.transcript == () and tutor.daily_usage.total == 4070
+    restarted = AssistantController(SimulationFacade(session), MockDeepSeek(), store)
+    assert restarted.daily_usage.total == 4070 and restarted.session_usage.total == 0
+    assert TEST_KEY not in store.path.with_name("deepseek-usage.json").read_text(encoding="utf-8")
 
-    tutor.new_exercise("Suma básica")
-    assert not tutor._turns and not tutor._trimmed_notified
+
+def test_retry_dedup_cancel_and_disable_stay_within_limits(tutor_fixture):
+    tutor, _, client, _ = tutor_fixture
+    assert tutor.configure(TEST_KEY, False)
+    assert tutor.configure_limits(replace(tutor.limits, model_calls=2))
+    question = "Compara la ejecución con el punto de partida"
+    assert tutor.ask(question)
+    assert not tutor.ask(question)
+    client.fault("service")
+    assert tutor.busy and len(client.calls) == 2
+    assert "tools" not in client.calls[-1].payload
+    client.respond(answer("La captura muestra el punto de partida."))
+    assert not tutor.ask(question) and len(client.calls) == 2
+    assert tutor.session_usage.requests == 2 and tutor.session_usage.estimated == 1
+    assert tutor.ask("Describe la salida de la instrucción actual")
+    tutor.new_conversation()
+    assert tutor.session_usage.requests == 3 and tutor.session_usage.estimated == 2
+    assert tutor.configure_limits(replace(tutor.limits, input_tokens=4096, enabled=False))
+    assert not tutor.verify_balance() and not tutor.ask(question)
+    assert tutor.ask("¿Qué hace ADDI?") and len(client.calls) == 3
+    assert tutor.configure_limits(replace(tutor.limits, enabled=True))
+    assert not tutor.ask("😀" * 800)
+    assert len(client.calls) == 3 and "límites configurados" in tutor.notice
 
 
 def test_exercise_hints_and_result_check_use_simulated_registers(tutor_fixture):
@@ -314,123 +346,15 @@ def test_unverifiable_exercise_is_rejected(raw):
         ResponseParser.exercise(raw)
 
 
-def test_step_simulator_tool_advances_session_and_updates_turn_view(tutor_fixture):
+def test_model_cannot_advance_or_mutate_the_simulator(tutor_fixture):
     tutor, session, client, _ = tutor_fixture
     tutor.configure(TEST_KEY, False)
-    assert session.snapshot.step == 0 and session.phase_index == -1
-
+    original = session.snapshot
     assert tutor.ask("Avanza una fase paso a paso")
+    assert all(tool["function"]["name"] != "step_simulator"
+               for tool in client.calls[-1].payload["tools"])
     client.respond(tool_calls(call_tool("step_simulator", {"mode": "phase", "steps": 1})))
-    step_delta = json.loads(client.calls[-1].payload["messages"][-1]["content"])
-    assert "programa" not in step_delta and step_delta["paso"] == 1
-    assert session.snapshot.step == 1 and session.phase_index == 0
-    client.respond(answer("Avancé a la fase IF de la primera instrucción."))
-    assert not any("corresponde al paso" in msg.text for msg in tutor.transcript)
-
-    assert tutor.ask("Completa la instrucción actual")
-    client.respond(tool_calls(call_tool("step_simulator", {"mode": "instruction", "steps": 1})))
-    assert session.phase_index == 3 and session.snapshot.registers[1] == 7
-    client.respond(answer("Listo, ya se completó WB y x1 vale 7."))
-
-
-def test_split_response_chunks_preserves_markdown_blocks_and_merges_short_tail():
-    short = "x1 vale 7 tras ejecutar `addi x1, x0, 7`."
-    assert split_response_chunks(short) == [short]
-
-    long_md = (
-        "En la fase IF se obtiene la instrucción desde IMEM usando el PC actual y se prepara la lectura "
-        "para la etapa de decodificación donde se identifican los registros fuente y el inmediato.\n\n"
-        "### Tabla de registros\n"
-        "| Reg | Valor |\n"
-        "|---|---|\n"
-        "| x1 | 7 |\n"
-        "| x2 | 5 |\n\n"
-        "```asm\n"
-        "addi x1, x0, 7\n"
-        "addi x2, x0, 5\n"
-        "add x3, x1, x2\n"
-        "```\n\n"
-        "Luego en EX la ALU suma los operandos y en WB escribe el resultado en el banco de registros, "
-        "actualizando el PC visible al destino siguiente.\n\n"
-        "Nota final."
-    )
-    chunks = split_response_chunks(long_md)
-    assert len(chunks) >= 2
-    assert any("| x1 | 7 |\n| x2 | 5 |" in c for c in chunks)
-    assert any("```asm\naddi x1, x0, 7\naddi x2, x0, 5\nadd x3, x1, x2\n```" in c for c in chunks)
-    assert not any(c.strip().endswith("### Tabla de registros") for c in chunks)
-    assert len(chunks[-1]) >= 80
-
-
-def test_chunked_response_keeps_unified_history_single_ready_and_static_prefix(tutor_fixture):
-    tutor, _session, client, _ = tutor_fixture
-    tutor.configure(TEST_KEY, False)
-    added, ready = [], []
-    tutor.message_added.connect(added.append)
-    tutor.response_ready.connect(ready.append)
-
-    tutor.ask("Explica el flujo completo")
-    payload = client.calls[-1].payload
-    assert payload["max_tokens"] == 900
-    base_prefix = payload["messages"][0]["content"]
-
-    long_reply = (
-        "Primer párrafo con explicación detallada sobre la lectura de la instrucción en IF y la decodificación "
-        "de sus campos en ID para preparar los operandos necesarios en el banco de registros.\n\n"
-        "Segundo párrafo con el cálculo de la ALU en EX y la escritura final del resultado en WB sobre el "
-        "registro destino x1, dejando el PC listo para la siguiente dirección secuencial.\n\n"
-        "Tercer párrafo resumiendo que x0 permanece siempre en cero y no cambia nunca."
-    )
-    client.respond(answer(long_reply))
-
-    deepseek_msgs = [m for m in added if m.source == "Tutor TIKU"]
-    assert len(deepseek_msgs) >= 2
-    assert len(ready) == 1 and ready[0] == deepseek_msgs[-1]
-
-    tutor.ask("Propón otra variante", PROPOSE)
-    followup = client.calls[-1].payload
-    assert followup["messages"][0]["content"].startswith(base_prefix)
-    assert followup["messages"][-2] == {"role": "assistant", "content": long_reply}
-
-
-def test_split_caps_max_chunks_protects_inline_markdown_and_skips_exercise(tutor_fixture):
-    many_paras = "\n\n".join(
-        f"Párrafo número {i} con suficiente texto para superar el límite de trescientos cuarenta caracteres "
-        f"cuando se combina con otros bloques y forzar múltiples burbujas en el panel."
-        for i in range(8)
-    )
-    chunks = split_response_chunks(many_paras)
-    assert len(chunks) == 4
-
-    inline_text = (
-        "En RV32I puedes usar p. ej. `addi x1, x0, 1. 2` o **nota. importante** sin que se corte en medio "
-        "de una expresión en línea ni en 1. primer elemento cuando el párrafo supera el tamaño objetivo "
-        "para dividir la respuesta en el panel inferior del simulador." * 2
-    )
-    inline_chunks = split_response_chunks(inline_text)
-    assert all("`addi x1, x0, 1. 2`" in c for c in inline_chunks if "`addi" in c)
-    assert all("**nota. importante**" in c for c in inline_chunks if "**nota" in c)
-    assert not any(c.rstrip().endswith(("p.", "ej.", "1.")) for c in inline_chunks)
-
-    tutor, _session, client, _ = tutor_fixture
-    tutor.configure(TEST_KEY, False)
-    added = []
-    tutor.message_added.connect(added.append)
-    tutor.new_exercise("Ejercicio largo")
-    long_statement = "Calcula la suma iterativa paso a paso verificando cada registro intermedio. " * 7
-    client.respond(answer(json.dumps({
-        "title": "Ejercicio extenso",
-        "statement": long_statement.strip(),
-        "goals": [{"kind": "register", "location": 3, "value": 10}],
-    })))
-    assert len([m for m in added if m.source == "Tutor TIKU"]) == 1
-
-
-def test_compact_snapshot_omits_empty_keys_and_formats_labels(tutor_fixture):
-    tutor, _session, _client, _ = tutor_fixture
-    compact = ContextManager.compact(tutor._facade.capture())
-    assert "memoria_no_nula" not in compact
-    assert "registros_no_nulos" not in compact
-    assert "traza" not in compact
-    assert "diagnostico" not in compact
-    assert compact["programa"]["filas"][0].startswith("0x0000: ")
+    assert session.snapshot == original and session.phase_index == -1
+    assert "no está autorizada" in client.calls[-1].payload["messages"][-1]["content"]
+    client.respond(answer("Pulsa Paso para avanzar la fase en TIKU."))
+    assert session.snapshot == original

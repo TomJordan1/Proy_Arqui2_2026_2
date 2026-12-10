@@ -12,10 +12,12 @@ from app.backend.session.session_manager import SessionManager, SimulationFacade
 from app.backend.storage.programs import ProgramRepository
 from app.frontend.audio.engine import ProceduralAudioEngine
 from app.frontend.main_window import MainWindow
+from app.frontend.styles.theme import apply_theme
 
 
 def create_window(directory: Path | None = None, sound: bool = True, *,
                   tutor_client: DeepSeekClient | None = None) -> MainWindow:
+    apply_theme(QApplication.instance())
     if directory is None:
         data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         directory = Path(data) / "programs"
@@ -28,8 +30,7 @@ def create_window(directory: Path | None = None, sound: bool = True, *,
 def main() -> int:
     application = QApplication(sys.argv)
     application.setApplicationName("TIKU")
-    application.setApplicationVersion("1.1.0")
-    application.setStyle("Fusion")
+    application.setApplicationVersion("3.0.0")
     window = create_window()
     window.show()
     return application.exec()

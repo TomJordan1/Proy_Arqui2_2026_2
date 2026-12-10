@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHeaderView, QTableView
 
 from app.backend.contracts import AssemblyListing
+from app.frontend.styles.theme import COLORS
 
 
 _BG_INVALID = QColor("#713348")
@@ -11,9 +12,8 @@ _BG_ACTIVE = QColor("#1E3A8A")
 _BG_EXECUTED = QColor("#164E63")
 _FG_ACTIVE_PC = QColor("#7DD3FC")
 _FG_ACTIVE = QColor("#FFFFFF")
-_FG_LINE = QColor("#64748B")
-_FG_MUTED = QColor("#94A3B8")
-_FG_TEXT = QColor("#F1F5F9")
+_FG_MUTED = QColor(COLORS["technical-muted"])
+_FG_TEXT = QColor(COLORS["technical-text"])
 
 
 class ListingModel(QAbstractTableModel):
@@ -50,11 +50,7 @@ class ListingModel(QAbstractTableModel):
             col = index.column()
             if row.pc == self.active:
                 return _FG_ACTIVE_PC if col == 1 else _FG_ACTIVE
-            if col == 0:
-                return _FG_LINE
-            if col in (1, 3):
-                return _FG_MUTED
-            return _FG_TEXT
+            return _FG_TEXT if row.pc in (self.invalid, self.executed) or col == 2 else _FG_MUTED
         elif role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             line_s, pc_s, active_pc_s, instr_s, word_s = self._row_cache[row_idx]
             col = index.column()

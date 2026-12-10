@@ -33,6 +33,10 @@ class DraftUndoStack:
     def clear(self) -> None:
         self._drafts.clear()
 
+    def rename(self, title: str) -> None:
+        for index, draft in enumerate(self._drafts):
+            self._drafts[index] = replace(draft, title=title)
+
     def __bool__(self) -> bool:
         return bool(self._drafts)
 
@@ -137,13 +141,27 @@ class SessionManager(QObject):
         return assembler.parse_assembly_to_draft(source, path.stem)
 
     def save_program(self, title: str, program_id: str | None = None) -> SavedProgram:
+        draft = replace(self.draft, title=self._program_title(title))
+        saved = self._repository.save(draft, program_id)
+        self.draft = draft
+        self._undo.rename(draft.title)
+        return saved
+
+    def rename_current_program(self, program_id: str, title: str) -> SavedProgram:
+        saved = self._repository.rename(program_id, self._program_title(title))
+        self.draft = replace(self.draft, title=saved.draft.title)
+        self._undo.rename(saved.draft.title)
+        return saved
+
+    def duplicate_program(self, title: str) -> SavedProgram:
+        return self._repository.save(replace(self.draft, title=self._program_title(title)))
+
+    @staticmethod
+    def _program_title(title: str) -> str:
         clean = title.strip()[:80]
         if not clean:
             raise ValueError("El programa requiere un nombre.")
-        draft = replace(self.draft, title=clean)
-        saved = self._repository.save(draft, program_id)
-        self.draft = draft
-        return saved
+        return clean
 
     def delete_program(self, program_id: str) -> None:
         self._repository.delete(program_id)
@@ -376,25 +394,3 @@ class SimulationFacade:
     @staticmethod
     def validate_draft(draft: ProgramDraft) -> AssemblyListing:
         return assembler.assemble(draft)
-
-    def step_simulator(self, mode: str = "phase", count: int = 1) -> SimulationView:
-        """Avanza el simulador de forma controlada por fase o por instrucción."""
-        if self._session.state == State.RUNNING:
-            return self.capture()
-        steps = max(1, min(4, int(count)))
-        if mode == "instruction":
-            for _ in range(steps):
-                if self._session.state == State.FINISHED:
-                    break
-                for _phase in range(4):
-                    if self._session.state in (State.FINISHED, State.ERROR):
-                        break
-                    self._session.step_phase()
-                    if self._session.phase_index == 3 and self._session.snapshot.step > 0:
-                        break
-        else:
-            for _ in range(steps):
-                if self._session.state in (State.FINISHED, State.ERROR):
-                    break
-                self._session.step_phase()
-        return self.capture()

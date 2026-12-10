@@ -1,268 +1,42 @@
 """Tutor permanente en la base del constructor."""
 from collections.abc import Callable
-import html
-import re
+from html import escape
 
-from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import QIcon, QTextCursor
+from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
+    QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from app.backend.assistant.budget import LIMIT_RANGES, TutorLimits, Usage
 from app.backend.assistant.controller import AssistantController
-from app.backend.assistant.tools import DETAIL, PROPOSE, STEP, VALIDATE
+from app.backend.assistant.tools import DETAIL, PROPOSE, VALIDATE
 from app.backend.contracts import (
     Diagnostic, Family, InstructionSpec, Mnemonic, ProposalPreview, TutorMessage, TutorStatus,
 )
 from app.frontend.editor.listing import AssemblyView
+from app.frontend.editor.tutor_history import TutorHistory
 from app.frontend.styles.theme import FAMILY_COLORS, refresh_style
 from app.paths import resource_path
 
-_COLORS = {
-    TutorStatus.UNCONFIGURED: "#CBD5E1", TutorStatus.CONFIGURED: "#93C5FD",
-    TutorStatus.CONNECTED: "#86EFAC", TutorStatus.BUSY: "#FDE68A",
-    TutorStatus.OFFLINE: "#FED7AA", TutorStatus.ERROR: "#FECDD3",
-}
 _DEFAULT_PROPOSAL = ("Sustituye el borrador por un programa que cargue 7 en x2 y 5 en x3 "
                      "y sume ambos en x5. Usa una vista previa y espera mi aprobación.")
 _TOOL_LABELS = {
     DETAIL: "Leyendo estado del procesador...",
     VALIDATE: "Validando fichas RV32I...",
     PROPOSE: "Generando vista previa...",
-    STEP: "Avanzando el simulador...",
 }
 _ASM_NORMAL_H = 118
 _ASM_EXPANDED_H = 260
 _TUTOR_NORMAL_H = 220
 _TUTOR_EXPANDED_H = 380
 
-_FENCE_RE = re.compile(r"```(?:[a-zA-Z0-9_+-]+)?\n?(.*?)```", re.DOTALL)
-_CODE_RE = re.compile(r"`([^`\n]+)`")
-_BOLD_RE = re.compile(r"\*\*([^\n*]+)\*\*")
-_ITALIC_RE = re.compile(r"(?<!\*)\*([^\n*]+)\*(?!\*)")
-_HEADING_RE = re.compile(r"^(#{1,4})\s+(.+)$")
-_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
-_ORDERED_RE = re.compile(r"^(\d+\.)\s+(.+)$")
-
-
 def _button(title: str, name: str, tooltip: str = "") -> QPushButton:
     button = QPushButton(title, objectName=name)
     if tooltip:
         button.setToolTip(tooltip)
     return button
-
-
-def _inline_md(text: str) -> str:
-    tokens: list[str] = []
-
-    def _stash_code(match: re.Match[str]) -> str:
-        code = html.escape(match.group(1))
-        idx = len(tokens)
-        tokens.append(
-            f'<code style="background:#1E293B; color:#7DD3FC; padding:1px 4px; '
-            f'border-radius:4px; font-family:Consolas; font-size:11px;">{code}</code>'
-        )
-        return f"\x00INL{idx}\x00"
-
-    safe = _CODE_RE.sub(_stash_code, text)
-    safe = html.escape(safe)
-    safe = _BOLD_RE.sub(r'<b style="color:#F8FAFC;">\1</b>', safe)
-    safe = _ITALIC_RE.sub(r'<i>\1</i>', safe)
-    for idx, tok in enumerate(tokens):
-        safe = safe.replace(f"\x00INL{idx}\x00", tok)
-    return safe
-
-
-def _split_table_row(line: str) -> list[str]:
-    trimmed = line.strip()
-    if trimmed.startswith("|"):
-        trimmed = trimmed[1:]
-    if trimmed.endswith("|"):
-        trimmed = trimmed[:-1]
-    return [cell.strip() for cell in trimmed.split("|")]
-
-
-def _render_markdown_html(text: str) -> str:
-    """Convierte Markdown (tablas GFM, encabezados, listas, código y énfasis) a HTML seguro para QTextBrowser."""
-    blocks: list[str] = []
-
-    def _stash_fence(match: re.Match[str]) -> str:
-        code = html.escape(match.group(1).strip("\n"))
-        token = f"\x00CODEBLOCK{len(blocks)}\x00"
-        blocks.append(
-            f'<div style="background:#070D18; border:1px solid #1E293B; border-radius:6px; '
-            f'padding:5px 7px; margin:4px 0; font-family:Consolas; font-size:11px; '
-            f'color:#7DD3FC; white-space:pre-wrap;">{code}</div>'
-        )
-        return token
-
-    raw = _FENCE_RE.sub(_stash_fence, text.strip())
-    lines = raw.splitlines()
-    rendered: list[str] = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
-
-        if re.fullmatch(r"\x00CODEBLOCK\d+\x00", stripped):
-            rendered.append(stripped)
-            i += 1
-            continue
-
-        # GFM table: header row + separator row
-        if "|" in stripped and i + 1 < len(lines) and _TABLE_SEP_RE.match(lines[i + 1]):
-            headers = _split_table_row(line)
-            i += 2
-            rows: list[list[str]] = []
-            while i < len(lines) and "|" in lines[i] and lines[i].strip():
-                rows.append(_split_table_row(lines[i]))
-                i += 1
-            th_html = "".join(
-                f'<th style="background:#1E293B; color:#BAE6FD; font-size:10.5px; '
-                f'font-weight:700; padding:4px 7px; border:1px solid #334155; text-align:left;">'
-                f'{_inline_md(cell)}</th>'
-                for cell in headers
-            )
-            tr_html = "".join(
-                "<tr>" + "".join(
-                    f'<td style="background:#0B1220; color:#E2E8F0; font-size:11px; '
-                    f'padding:3px 7px; border:1px solid #1E293B;">{_inline_md(cell)}</td>'
-                    for cell in row
-                ) + "</tr>"
-                for row in rows
-            )
-            rendered.append(
-                f'<table cellspacing="0" cellpadding="0" style="border-collapse:collapse; '
-                f'margin:5px 0; width:100%; border:1px solid #334155;">'
-                f'<tr>{th_html}</tr>{tr_html}</table>'
-            )
-            continue
-
-        heading = _HEADING_RE.match(stripped)
-        if heading:
-            level = len(heading.group(1))
-            size = "12.5px" if level <= 2 else "11.5px"
-            rendered.append(
-                f'<div style="font-size:{size}; font-weight:800; color:#BAE6FD; margin:5px 0 2px 0;">'
-                f'{_inline_md(heading.group(2))}</div>'
-            )
-            i += 1
-            continue
-
-        if stripped in ("---", "***", "___"):
-            rendered.append('<hr style="border:0; border-top:1px solid #334155; margin:5px 0;"/>')
-            i += 1
-            continue
-
-        if stripped.startswith("> "):
-            rendered.append(
-                f'<div style="border-left:2px solid #38BDF8; padding-left:7px; color:#94A3B8; margin:2px 0;">'
-                f'{_inline_md(stripped[2:])}</div>'
-            )
-            i += 1
-            continue
-
-        if stripped.startswith("- ") or stripped.startswith("* "):
-            rendered.append(f'<div style="margin:1px 0 1px 6px;">&bull;&nbsp;{_inline_md(stripped[2:])}</div>')
-            i += 1
-            continue
-
-        ordered = _ORDERED_RE.match(stripped)
-        if ordered:
-            rendered.append(
-                f'<div style="margin:1px 0 1px 6px;">'
-                f'<b style="color:#7DD3FC;">{ordered.group(1)}</b>&nbsp;{_inline_md(ordered.group(2))}</div>'
-            )
-            i += 1
-            continue
-
-        if not stripped:
-            rendered.append('<div style="height:4px;"></div>')
-        else:
-            rendered.append(f'<div>{_inline_md(line)}</div>')
-        i += 1
-
-    body = "".join(rendered)
-    for index, block in enumerate(blocks):
-        body = body.replace(f"\x00CODEBLOCK{index}\x00", block)
-    return body
-
-
-def _message_html(message: TutorMessage, continuation: bool = False) -> str:
-    body = _render_markdown_html(message.text)
-    if message.source == "Tú":
-        return (
-            '<table width="100%" cellpadding="0" cellspacing="0" style="margin:3px 0;">'
-            '<tr><td width="16%"></td>'
-            '<td style="background:#1D4ED8; color:#FFFFFF; padding:6px 9px; border-radius:8px;">'
-            '<div style="font-size:10px; font-weight:700; color:#BFDBFE; margin-bottom:2px;">Tú</div>'
-            f'<div style="font-size:11.5px; color:#FFFFFF;">{body}</div>'
-            '</td></tr></table>'
-        )
-    if message.source == "Tutor TIKU":
-        header = (
-            ""
-            if continuation
-            else '<div style="font-size:10px; font-weight:700; color:#38BDF8; margin-bottom:2px;">Tutor TIKU</div>'
-        )
-        return (
-            '<table width="100%" cellpadding="0" cellspacing="0" style="margin:3px 0;">'
-            '<tr><td style="background:#131C2E; border-left:3px solid #38BDF8; '
-            'padding:6px 9px; border-radius:6px;">'
-            f'{header}'
-            f'<div style="font-size:11.5px; color:#E2E8F0;">{body}</div>'
-            '</td><td width="8%"></td></tr></table>'
-        )
-    if message.source == "Referencia local":
-        return (
-            '<table width="100%" cellpadding="0" cellspacing="0" style="margin:3px 0;">'
-            '<tr><td style="background:#0F292E; border-left:3px solid #2DD4BF; '
-            'padding:6px 9px; border-radius:6px;">'
-            '<div style="font-size:10px; font-weight:700; color:#5EEAD4; margin-bottom:2px;">'
-            'Referencia local (Manual RV32I)</div>'
-            f'<div style="font-size:11.5px; color:#CCFBF1;">{body}</div>'
-            '</td><td width="8%"></td></tr></table>'
-        )
-    lower = message.text.casefold()
-    is_error = any(word in lower for word in (
-        "error", "rechaz", "no se pudo", "descart", "cancelada", "no produjo",
-        "no dispone", "agot", "super", "termina de ejecutar", "configura tu clave",
-    ))
-    is_ok = "insertada" in lower or ("objetivos cumplidos" in lower and "por revisar" not in lower)
-    if is_error:
-        bg, accent, fg = "#2B121D", "#FB7185", "#FECDD3"
-    elif is_ok:
-        bg, accent, fg = "#0B2920", "#34D399", "#A7F3D0"
-    else:
-        bg, accent, fg = "#131C2E", "#64748B", "#CBD5E1"
-    return (
-        '<table width="100%" cellpadding="0" cellspacing="0" style="margin:3px 0;">'
-        f'<tr><td style="background:{bg}; border-left:3px solid {accent}; padding:5px 8px; border-radius:6px;">'
-        f'<span style="font-size:10px; font-weight:700; color:{accent};">TIKU: </span>'
-        f'<span style="font-size:11px; color:{fg};">{body}</span>'
-        '</td></tr></table>'
-    )
-
-
-def _welcome_html() -> str:
-    chip = (
-        'style="background:#1E293B; color:#7DD3FC; text-decoration:none; '
-        'padding:2px 6px; font-weight:600; font-size:11px;"'
-    )
-    return (
-        '<table width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0;">'
-        '<tr><td style="background:#131C2E; border-left:3px solid #38BDF8; padding:8px 10px;">'
-        '<div style="font-size:11.5px; font-weight:700; color:#F8FAFC; margin-bottom:3px;">'
-        'Tutor TIKU listo</div>'
-        '<div style="font-size:11px; color:#94A3B8; margin-bottom:6px;">'
-        'Consulta cualquier instrucción offline o conecta tu clave para analizar pasos y retos.</div>'
-        '<div style="font-size:11px; line-height:1.8;">'
-        f'<a href="prompt:¿Qué hace lw?" {chip}>[ ¿Qué hace lw? ]</a>&nbsp;&nbsp;'
-        f'<a href="prompt:Explica el paso actual. Contrasta el PC y el efecto observado." {chip}>[ Explicar paso ]</a>&nbsp;&nbsp;'
-        f'<a href="prompt:exercise" {chip}>[ Proponer ejercicio ]</a>'
-        '</div></td></tr></table>'
-    )
 
 
 class PreviewList(QFrame):
@@ -345,9 +119,6 @@ class TutorPanel(QFrame):
         self._editable = True
         self._version = -1
         self._expanded = False
-        self._has_messages = False
-        self._last_source: str | None = None
-        self._reply_anchor = 0
         self._tool_text = ""
         self._pulse_step = 0
         self._pulse_timer = QTimer(self)
@@ -364,6 +135,14 @@ class TutorPanel(QFrame):
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
         self.notice.setWordWrap(True)
         top.addWidget(self.notice, 1)
+        self.new_chat = _button("Nueva", "newTutorConversation", "Iniciar otra conversación y limpiar el contexto activo")
+        self.new_chat.setAccessibleName("Nueva conversación del Tutor IA")
+        self.new_chat.clicked.connect(tutor.new_conversation)
+        top.addWidget(self.new_chat)
+        self.usage_button = _button("Consumo", "tutorUsage")
+        self.usage_button.setAccessibleName("Consumo y límites del Tutor IA")
+        self.usage_button.clicked.connect(self._show_usage)
+        top.addWidget(self.usage_button)
         self.cancel = _button("Cancelar", "cancelTutor", "Cancelar la solicitud en curso")
         self.cancel.clicked.connect(self._cancel_request)
         top.addWidget(self.cancel)
@@ -377,13 +156,6 @@ class TutorPanel(QFrame):
         self.exercise_card.hide()
         layout.addWidget(self.exercise_card)
 
-        self.history = QTextBrowser(objectName="tutorHistory")
-        self.history.setOpenLinks(False)
-        self.history.setAccessibleName("Historial de Tutor TIKU")
-        self.history.setMinimumHeight(60)
-        self.history.anchorClicked.connect(self._on_anchor_clicked)
-        layout.addWidget(self.history, 1)
-
         self.activity_bar = QFrame(objectName="tutorActivityBar")
         act_row = QHBoxLayout(self.activity_bar)
         act_row.setContentsMargins(8, 3, 8, 3)
@@ -393,6 +165,12 @@ class TutorPanel(QFrame):
         self.activity_bar.hide()
         layout.addWidget(self.activity_bar)
 
+        self.history = TutorHistory()
+        layout.addWidget(self.history, 1)
+        self.copy_code = _button("Copiar código", "copyTutorCode", "Copiar el último bloque de código de DeepSeek")
+        self.copy_code.clicked.connect(self.history.copy_code)
+        self.copy_code.hide()
+        layout.addWidget(self.copy_code, alignment=Qt.AlignmentFlag.AlignRight)
         self.proposal = self._proposal()
         self.proposal.hide()
         layout.addWidget(self.proposal)
@@ -408,9 +186,7 @@ class TutorPanel(QFrame):
         self.propose.clicked.connect(lambda: self._ask(self._take_input() or _DEFAULT_PROPOSAL, PROPOSE))
         self.new_exercise = _button("Ejercicio", "newExercise", "Generar un ejercicio desde el objetivo escrito")
         self.new_exercise.clicked.connect(self._new_exercise)
-        self.reset_chat = _button("Reiniciar charla", "resetTutorChat", "Limpiar la memoria de la conversación actual")
-        self.reset_chat.clicked.connect(self._reset_chat)
-        for button in (self.explain, self.propose, self.new_exercise, self.reset_chat):
+        for button in (self.explain, self.propose, self.new_exercise):
             actions.addWidget(button)
         actions.addStretch()
         layout.addWidget(self.quick)
@@ -433,15 +209,15 @@ class TutorPanel(QFrame):
         tutor.exercise_changed.connect(self._render_exercise)
         tutor.exercise_checked.connect(self._render_goal_results)
         tutor.proposal_ready.connect(self._render_preview)
+        tutor.response_partial.connect(self.history.set_progress)
+        tutor.conversation_reset.connect(self._reset_history)
+        tutor.usage_changed.connect(self._render_usage)
+        for message in tutor.transcript:
+            self._append(message)
         tutor.tool_used.connect(self._on_tool_used)
 
-        if tutor.transcript:
-            for message in tutor.transcript:
-                self._append(message)
-        else:
-            self.history.setHtml(_welcome_html())
         self._render_exercise()
-        self._render_status()
+        self._render_usage()
 
     def _settings(self) -> QFrame:
         section = QFrame(objectName="tutorSettings")
@@ -516,8 +292,8 @@ class TutorPanel(QFrame):
         column.addWidget(self.preview_rows)
         self.preview_note = QLabel(objectName="previewNote")
         self.preview_note.setTextFormat(Qt.TextFormat.PlainText)
-        self.preview_note.setWordWrap(True)
-        self.preview_note.setMaximumHeight(32)
+        self.preview_note.setMinimumWidth(0)
+        self.preview_note.setWordWrap(False)
         column.addWidget(self.preview_note)
         buttons = QHBoxLayout()
         buttons.setSpacing(5)
@@ -598,10 +374,6 @@ class TutorPanel(QFrame):
         self.wants_expand.emit()
         self.tutor.new_exercise(self._take_input())
 
-    def _reset_chat(self) -> None:
-        self._sound("uiClick")
-        self.tutor.reset_conversation()
-
     def _hint(self) -> None:
         self._sound("uiClick")
         self.close_settings()
@@ -620,32 +392,91 @@ class TutorPanel(QFrame):
         self._sound("cardPop")
         self.tutor.dismiss_preview()
 
-    def _on_anchor_clicked(self, url: QUrl) -> None:
-        target = url.toString()
-        if target == "prompt:exercise":
-            self._new_exercise()
-        elif target.startswith("prompt:"):
-            self._ask(target[7:])
-
     def _append(self, message: TutorMessage) -> None:
-        if not self._has_messages:
-            self._has_messages = True
-            self.history.clear()
-        continuation = message.source == "Tutor TIKU" and self._last_source == "Tutor TIKU"
-        self._last_source = message.source
-        self.history.moveCursor(QTextCursor.MoveOperation.End)
-        if message.source == "Tutor TIKU":
-            if not continuation:
-                self._reply_anchor = self.history.textCursor().position()
-            self.history.insertHtml(_message_html(message, continuation=continuation))
-            cursor = self.history.textCursor()
-            cursor.setPosition(self._reply_anchor)
-            self.history.setTextCursor(cursor)
-            bar = self.history.verticalScrollBar()
-            bar.setValue(bar.value() + self.history.cursorRect(cursor).top() - 6)
-        else:
-            self.history.insertHtml(_message_html(message, continuation=continuation))
-            self.history.moveCursor(QTextCursor.MoveOperation.End)
+        self.history.add_message(message)
+        self.copy_code.setVisible(bool(self.history.latest_code) and not self.tutor.busy)
+
+    def _reset_history(self) -> None:
+        self.history.reset()
+        self.copy_code.hide()
+
+    @staticmethod
+    def _usage_line(label: str, usage: Usage) -> str:
+        return (f"{label} · {usage.total:,} tokens, {usage.requests} solicitudes\n"
+                f"Entrada {usage.prompt:,} · salida {usage.output:,} · razonamiento incluido {usage.reasoning:,}\n"
+                f"Solicitudes con uso estimado {usage.estimated}")
+
+    def _render_usage(self) -> None:
+        today = self.tutor.daily_usage
+        self.usage_button.setToolTip(f"{today.total:,} tokens hoy · abre Consumo y límites"
+                                     if today is not None else "Consulta el presupuesto local")
+
+    def _show_usage(self) -> None:
+        self.tutor.refresh_usage()
+        dialog = QDialog(self.window())
+        dialog.setWindowTitle("Consumo y límites del Tutor IA")
+        dialog.setMinimumWidth(440)
+        column = QVBoxLayout(dialog)
+        session = QLabel()
+        daily = QLabel()
+        for label in (session, daily):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            column.addWidget(label)
+
+        def update_usage() -> None:
+            session.setText(self._usage_line("Sesión", self.tutor.session_usage))
+            today = self.tutor.daily_usage
+            if today is None:
+                daily.setText("El registro diario no está disponible.")
+            else:
+                left = max(0, self.tutor.limits.daily_tokens - today.total)
+                daily.setText(self._usage_line("Hoy", today) + f"\nPresupuesto restante {left:,} tokens")
+
+        update_usage()
+        form = QFormLayout()
+        enabled = QCheckBox("Permitir consultas a DeepSeek")
+        enabled.setChecked(self.tutor.limits.enabled)
+        form.addRow(enabled)
+        inputs = {}
+        labels = {
+            "input_tokens": "Entrada por solicitud", "output_tokens": "Salida por respuesta",
+            "model_calls": "Llamadas por interacción", "retries": "Reintentos recuperables",
+            "daily_tokens": "Presupuesto diario",
+        }
+        for name, bounds in LIMIT_RANGES.items():
+            control = QSpinBox()
+            control.setRange(*bounds)
+            control.setValue(getattr(self.tutor.limits, name))
+            control.setAccessibleName(labels[name])
+            inputs[name] = control
+            form.addRow(labels[name], control)
+        column.addLayout(form)
+        note = QLabel("Una solicitud simultánea. El presupuesto se aplica a TIKU en este equipo. "
+                      "El saldo de DeepSeek se administra por separado.")
+        note.setWordWrap(True)
+        column.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        warning = QLabel(objectName="budgetWarning", wordWrap=True)
+        column.addWidget(warning)
+        column.addWidget(buttons)
+
+        def submit() -> None:
+            limits = TutorLimits(**{key: control.value() for key, control in inputs.items()}, enabled=enabled.isChecked())
+            if self.tutor.configure_limits(limits):
+                dialog.accept()
+            else:
+                warning.setText(self.tutor.notice)
+
+        buttons.accepted.connect(submit)
+        buttons.rejected.connect(dialog.reject)
+        self.tutor.usage_changed.connect(update_usage)
+        try:
+            dialog.exec()
+        finally:
+            self.tutor.usage_changed.disconnect(update_usage)
+            dialog.deleteLater()
 
     def _on_tool_used(self, tool_name: str) -> None:
         self._tool_text = _TOOL_LABELS.get(tool_name, f"Ejecutando {tool_name}...")
@@ -671,10 +502,11 @@ class TutorPanel(QFrame):
         self.exercise_card.setVisible(exercise is not None)
         if exercise is not None:
             self.exercise_title.setText(exercise.title)
-            self.exercise_card.setToolTip(exercise.statement)
+            self.exercise_card.setToolTip(f"<p>{escape(exercise.statement)}</p>")
             for goal in exercise.goals:
                 loc = f"x{goal.location}" if goal.kind == "register" else f"0x{goal.location:04X}"
                 chip = QLabel(f"{loc} = {goal.value}", objectName="exerciseGoalChip")
+                chip.setProperty("goalText", chip.text())
                 chip.setProperty("goalState", "")
                 self._goal_row.addWidget(chip)
                 self._goal_chips.append(chip)
@@ -685,17 +517,21 @@ class TutorPanel(QFrame):
         if not results:
             return
         for chip, ok in zip(self._goal_chips, results, strict=False):
+            goal = chip.property("goalText")
+            chip.setText(("✓ " if ok else "! ") + goal)
+            chip.setAccessibleName(f"{goal}. " + ("Correcto" if ok else "Por revisar"))
             chip.setProperty("goalState", "ok" if ok else "fail")
             refresh_style(chip)
 
     def _render_status(self) -> None:
         busy = self.tutor.busy
         status = self.tutor.status
-        notice_text = self.tutor.notice
+        connected = self.tutor.limits.enabled
+        notice_text = self.tutor.notice if connected else "Conexión desactivada. Referencia local disponible."
         self.notice.setText(notice_text)
         self.notice.setToolTip(notice_text)
         show_notice = (
-            busy
+            busy or not connected
             or status in (TutorStatus.ERROR, TutorStatus.OFFLINE)
             or (status == TutorStatus.CONFIGURED and "Comprueba" in notice_text)
             or (status == TutorStatus.CONNECTED and "Saldo" in notice_text)
@@ -723,13 +559,16 @@ class TutorPanel(QFrame):
             self._pulse_timer.stop()
             self._tool_text = ""
 
-        for button in (self.send, self.explain, self.propose, self.new_exercise, self.reset_chat, self.save_key, self.key_input):
+        for button in (self.send, self.save_key, self.key_input):
             button.setEnabled(not busy)
-        self.balance.setEnabled(self.tutor.has_key and not busy)
+        for button in (self.explain, self.propose, self.new_exercise):
+            button.setEnabled(not busy and connected)
+        self.balance.setEnabled(self.tutor.has_key and not busy and connected)
         self.remove_key.setEnabled(not busy and (self.tutor.has_key or status == TutorStatus.ERROR))
-        self.hint.setEnabled(not busy and self.tutor.exercise is not None and self.tutor.hint_level < 3)
+        self.hint.setEnabled(not busy and connected and self.tutor.exercise is not None and self.tutor.hint_level < 3)
         self.hint.setText(f"Pista {self.tutor.hint_level + 1}/3" if self.tutor.exercise and self.tutor.hint_level < 3 else "Pista")
         self.check.setEnabled(self.tutor.exercise is not None)
+        self.copy_code.setVisible(bool(self.history.latest_code) and not busy)
         self._update_preview_access()
 
     def _render_preview(self, preview: ProposalPreview | None) -> None:
@@ -749,9 +588,11 @@ class TutorPanel(QFrame):
         if preview is not None:
             fresh = preview.program_version == self._version
             self.accept.setEnabled(fresh and self._editable and not self.tutor.busy)
-            self.preview_note.setText(preview.explanation_es if fresh
-                                      else "El borrador cambió. Solicita una nueva propuesta.")
-            self.preview_note.setToolTip(self.preview_note.text())
+            note = preview.explanation_es if fresh else "El borrador cambió. Solicita una nueva propuesta."
+            self.preview_note.setText(self.preview_note.fontMetrics().elidedText(note, Qt.TextElideMode.ElideRight,
+                                                                                  max(100, self.width() - 34)))
+            self.preview_note.setToolTip(f"<p>{escape(note)}</p>")
+            self.preview_note.setAccessibleDescription(note)
 
 
 class BottomDockWidget(QFrame):
@@ -814,7 +655,7 @@ class BottomDockWidget(QFrame):
         self.listing.setMinimumHeight(_ASM_NORMAL_H)
         self.listing.setMaximumHeight(16777215)
         self.panel = TutorPanel(tutor, catalogue=catalogue, sound=self._sound)
-        self.panel.wants_expand.connect(lambda: self.show_tutor(expand=True))
+        self.panel.wants_expand.connect(lambda: self.show_tutor(expand=True, animate=False))
         self.stack.addWidget(listing)
         self.stack.addWidget(self.panel)
         layout.addWidget(self.stack)
@@ -827,10 +668,10 @@ class BottomDockWidget(QFrame):
     def _apply_stack_height(self, value: int) -> None:
         self.stack.setFixedHeight(int(value))
 
-    def _animate_height(self, target: int) -> None:
+    def _animate_height(self, target: int, *, animate: bool = True) -> None:
         current = self.stack.height()
         self._height_anim.stop()
-        if not self.isVisible() or QApplication.platformName() == "offscreen" or current <= 0 or current == target:
+        if not animate or not self.isVisible() or current <= 0 or current == target:
             self.stack.setFixedHeight(target)
             return
         self._height_anim.setStartValue(current)
@@ -850,7 +691,8 @@ class BottomDockWidget(QFrame):
         self.size_button.setIcon(self._restore_icon if self._asm_expanded else self._expand_icon)
         self._animate_height(_ASM_EXPANDED_H if self._asm_expanded else _ASM_NORMAL_H)
 
-    def show_tutor(self, checked: bool = False, *, expand: bool | None = None, play_sound: bool = False) -> None:
+    def show_tutor(self, checked: bool = False, *, expand: bool | None = None,
+                   play_sound: bool = False, animate: bool = True) -> None:
         previous = self.stack.currentWidget()
         if play_sound and previous is not self.panel:
             self._sound("uiClick")
@@ -861,7 +703,8 @@ class BottomDockWidget(QFrame):
         self.key_button.show()
         self.size_button.setText("Contraer" if self._tutor_expanded else "Ampliar")
         self.size_button.setIcon(self._restore_icon if self._tutor_expanded else self._expand_icon)
-        self._animate_height(_TUTOR_EXPANDED_H if self._tutor_expanded else _TUTOR_NORMAL_H)
+        self._animate_height(_TUTOR_EXPANDED_H if self._tutor_expanded else _TUTOR_NORMAL_H,
+                             animate=animate and previous is self.panel)
         self.panel.set_expanded(self._tutor_expanded)
         if previous is not self.panel:
             self.tutor_opened.emit()
@@ -874,7 +717,7 @@ class BottomDockWidget(QFrame):
             self.show_assembly(expand=not self._asm_expanded)
 
     def _configure(self) -> None:
-        self.show_tutor(expand=True)
+        self.show_tutor(expand=True, animate=False)
         self.panel.toggle_settings()
 
     def _update_tutor_tab_label(self, preview: ProposalPreview | None) -> None:
@@ -886,7 +729,10 @@ class BottomDockWidget(QFrame):
 
     def _status(self) -> None:
         state = self.tutor.status
-        self.badge.setText(state.value)
+        active = self.tutor.limits.enabled
+        label = state.value if active else "Desactivado"
+        self.badge.setText(label)
         self.badge.setToolTip(self.tutor.notice)
-        self.badge.setAccessibleName(f"Tutor TIKU. {state.value}")
-        self.badge.setStyleSheet(f"color: {_COLORS[state]}; font-size: 10px; font-weight: 700;")
+        self.badge.setAccessibleName(f"Tutor TIKU. {label}")
+        self.badge.setProperty("state", state.name if active else "DISABLED")
+        refresh_style(self.badge)
