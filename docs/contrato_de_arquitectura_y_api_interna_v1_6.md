@@ -1,6 +1,60 @@
 # TIKU — Contrato de Arquitectura y API Interna (Python 3 ↔ PySide6)
 
-> Este documento conserva el contrato de la línea base v1.0. La revisión V3 incorpora ECALL, `ConsoleRequest`, `ConsoleEffect`, el estado `WAITING` y acciones validadas de TukiTuki AI. [Contratos y validación de V3](validacion.md#tukituki-ai-y-ecall)
+> Para mantener el programa y empaquetar la entrega, consulta primero la implementación que se describe a continuación. Las secciones numeradas conservan el contrato de la línea base v1.0 y su propuesta original de tutor.
+
+## Implementación de la entrega
+
+`app/main.py` compone la aplicación. `create_window()` instancia `ProgramRepository`, `SessionManager`, `AssistantController`, `MainWindow` y `ProceduralAudioEngine`. Una `SimulationFacade` entrega vistas al asistente. `SimulatorActions` usa los mismos controles y la misma sesión que la acción manual. [Código de inicio](../app/main.py)
+
+~~~mermaid
+flowchart TD
+  Main["app/main.py · create_window"]
+  Window["MainWindow · editor, consola e inspectores"]
+  Session["SessionManager · borrador y ejecución"]
+  Cpu["Cpu · ensamblador · traces"]
+  Data["DatapathView · PacketAnimator"]
+  Files["ProgramRepository · JSON"]
+  Tutor["AssistantController"]
+  Tools["SimulationFacade · ToolRegistry · SimulatorActions"]
+  Remote["DeepSeekClient · HTTPS / SSE"]
+  Main --> Window
+  Main --> Session
+  Main --> Tutor
+  Window --> Session
+  Session --> Cpu
+  Session --> Files
+  Session -->|señales Qt y trazas| Window
+  Window --> Data
+  Window --> Tutor
+  Tutor --> Tools
+  Tools --> Session
+  Tutor --> Remote
+~~~
+
+### Núcleo, ejecución e interfaz
+
+| Módulo | Responsabilidad |
+| --- | --- |
+| [contracts.py](../app/backend/contracts.py) y [core/catalog.py](../app/backend/core/catalog.py) | Tipos compartidos y catálogo de 19 mnemónicos, incluido `ecall`. `ProgramDraft` contiene fichas `TileNode`. `CpuSnapshot`, `StepTrace` y `PhaseTrace` representan estado y presentación. |
+| [core/assembler.py](../app/backend/core/assembler.py) y [core/encoding.py](../app/backend/core/encoding.py) | Importación de ensamblador, registros ABI, etiquetas, inicialización con `.data`, pseudoinstrucciones, codificación y decodificación de palabras de 32 bits. |
+| [core/cpu.py](../app/backend/core/cpu.py) y [core/environment.py](../app/backend/core/environment.py) | `Cpu.step()` recupera la palabra por el PC, valida los efectos y publica el estado confirmado. La CPU tiene 32 registros, `x0` constante, IMEM desde `0x0000` y 1 KiB de DMEM little-endian desde `0x1000`. El entorno despacha siete servicios educativos de ECALL mediante `a7`. |
+| [session/session_manager.py](../app/backend/session/session_manager.py) | `prepare()` valida el borrador. `step_phase()` recorre IF, ID, EX/MEM y WB. `start_run()` y `run_batch()` coordinan el avance continuo mediante Qt. `submit_input()` acepta datos en `WAITING`. La sesión conserva 256 trazas y su PC visible se obtiene con `visual_pc()`. |
+| [frontend/main_window.py](../app/frontend/main_window.py), [datapath/view.py](../app/frontend/datapath/view.py) y [datapath/packets.py](../app/frontend/datapath/packets.py) | Los controles invocan la sesión y consumen señales Qt. `DatapathView` representa trazas, buses y señales. `PacketAnimator` mueve los paquetes por los buses. Pantalla completa reutiliza la sesión, con `FloatingPanel` para la consola y TukiTuki AI. |
+| [storage/programs.py](../app/backend/storage/programs.py) | `ProgramRepository` valida, escribe y reemplaza los registros JSON de Mis programas. `QStandardPaths.AppLocalDataLocation` ubica programas, chats, consumo y credenciales dentro del perfil local. |
+
+Una lectura ECALL conserva el PC mientras espera. La consola valida el entero, texto o carácter y entrega el resultado al motor. La ejecución continua manual se puede reanudar con la entrada. Las ejecuciones acotadas del agente devuelven el estado de espera al controlador. La presentación de cuatro fases usa EX/MEM como una fase de un motor secuencial.
+
+### TukiTuki AI
+
+- `AssistantController.ask()` clasifica la solicitud y usa las operaciones locales, conocimiento RV32I o la conexión a DeepSeek según el modo y la intención. Las demostraciones siguen un recorrido local y avanzan con **Siguiente**. `SimulationFacade.capture()` vincula la fase elegida con el borrador y la versión. [Controlador](../app/backend/assistant/controller.py) · [Acciones locales](../app/backend/assistant/actions.py)
+- `DeepSeekClient.post_chat()` envía solicitudes HTTPS a `/chat/completions` con el modelo `deepseek-flash` configurado en el código. `SseCompletion` reconstruye el flujo incremental y `ResponseParser` valida texto, llamadas y propuestas. `/user/balance` consulta saldo cuando el usuario lo pide. [Cliente](../app/backend/assistant/deepseek_client.py) · [SSE](../app/backend/assistant/stream.py) · [Validación del protocolo](../app/backend/assistant/response_parser.py)
+- `ToolRegistry` y `ToolHandlers` implementan `get_simulator_detail`, `validate_candidate_tiles`, `propose_tiles_preview`, `propose_assembly_preview` y `prepare_tiku_action`. Estas operaciones inspeccionan datos o preparan propuestas. `confirm_action()` vuelve a comprobar la vigencia antes de ejecutar una acción pendiente. `SessionManager.accept_proposal()` valida nuevamente el ensamblado antes de aplicar. Las metas de ejercicios se contrastan con una ejecución de referencia cuando se proporciona una solución oculta y se verifican con el resultado del estudiante. [Herramientas](../app/backend/assistant/tools.py) · [Controles del simulador](../app/frontend/simulator_actions.py)
+- `ContextManager.for_prompt()` selecciona estado, código y detalle según la tarea. Se acota el historial reciente y el tamaño de la solicitud. `ChatLog` conserva el chat activo y archiva conversaciones. `StudyMemory` admite notas de estudio acotadas vinculadas a la sesión. `UsageLedger` guarda uso informado por el proveedor, caché, herramientas y reintentos. El tope diario local es optativo. [Contexto](../app/backend/assistant/context.py) · [Historial y memoria](../app/backend/assistant/chat_log.py) · [Consumo](../app/backend/assistant/budget.py)
+- `CredentialStore` usa DPAPI al recordar la clave en Windows. Sin esa opción, la clave se conserva en memoria durante la sesión. El asistente limita acciones sobre registros y direcciones del simulador y verifica de nuevo las operaciones pendientes. Cancelar interrumpe la consulta o una secuencia iniciada desde el agente. La suite usa un transporte simulado para el cliente. [Credenciales](../app/backend/assistant/credentials.py) · [Pruebas](../tests/conftest.py)
+
+### Distribución y pruebas
+
+`INSTALAR_TIKU.bat` llama a `scripts/tiku.ps1 -Accion preparar` desde la copia que lo contiene. La primera ejecución prepara CPython 3.12 x64 y el entorno local antes de llamar a PyInstaller. El ejecutable de Windows incluye el intérprete, Qt y sus complementos, además del logotipo e iconos. Los ejemplos y las reglas educativas proceden de los módulos incluidos. Los registros del instalador se escriben en `build/instalacion.log`. [Scripts y dependencias](../scripts/README.md) · [Casos de validación](validacion.md)
 
 **Producto:** **TIKU** (*Tiny Instructions, Knowledge Unlocked*) — Simulador Educativo de Procesador RISC-V (RV32I)  
 **Versión:** 1.6 (Sincronizada con **Prototipo v7 — Fuente de Verdad**: escena planar `960×356` con zoom/pan y pantalla completa, DTOs con `hop` y `sound_kind` para paquetes vivos, `StepGuideData` determinista offline, `visual_pc` sincronizado en Fase 4, `BlockInspectorPopover` para 8 bloques y 4 señales LED, y aislamiento arquitectónico que garantiza `RN-13`)  

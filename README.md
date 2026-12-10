@@ -30,11 +30,28 @@ Docente: **Jorge Zenon Leiva Povis**
 - José Antonio Arredondo Tomairo
 - Zhaid Genaro Candia Usca
 
-## Alcance y funcionamiento sin conexión
+## Instalar TIKU en Windows
 
-La entrega de escritorio para Windows de 64 bits (`dist/TIKU.exe`) empaqueta Python, Qt y sus complementos. El motor, la consola, el ensamblador, la guía por fases, los inspectores y los comandos locales de TukiTuki AI funcionan sin Internet.
+Se requiere **Windows 10 x64 desde la versión 1809 o Windows 11 x64**, una carpeta con permiso de escritura, **2 GB libres** y conexión a Internet para la primera preparación.
 
-La instalación inicial descarga dependencias de PyPI. Las consultas conectadas y la comprobación de saldo de TukiTuki AI usan la API de DeepSeek.
+1. Clona la [rama de entrega](https://github.com/TomJordan1/Proy_Arqui2_2026_2/tree/feature/final-documentation-installer). En GitHub Desktop, abre **Code → Open with GitHub Desktop**, clona el repositorio y elige `feature/final-documentation-installer` en **Current branch**. También puedes usar **Code → Download ZIP → Extraer todo** desde la rama de entrega.
+2. Abre la carpeta del proyecto y da doble clic en **`INSTALAR_TIKU.bat`**. Si falta Python 3.12 x64, escribe **S** cuando el instalador pida autorización para descargarlo. El instalador prepara las dependencias y genera el ejecutable.
+3. Elige **S** para iniciar TIKU o abre **`dist\TIKU.exe`** con doble clic cuando quieras. El archivo incluye Python, Qt y los recursos del simulador. Puedes trasladar ese archivo a un Windows x64 compatible.
+
+El simulador, la consola, la guía y los comandos locales de TukiTuki AI funcionan sin Internet ni clave. Las consultas conectadas y la consulta de saldo requieren Internet y una clave de DeepSeek.
+
+Si se interrumpe una descarga, restablece el acceso a GitHub y PyPI y vuelve a abrir el instalador. Si falla el empaquetado, cierra TIKU y comprueba el espacio y los permisos de la carpeta. La ventana indica la etapa que falló y el diagnóstico queda en `build\instalacion.log`.
+
+**Desarrollo:** `scripts/tiku.ps1` prepara el entorno, ejecuta TIKU desde el código, corre pytest y empaqueta el ejecutable. [Comandos, versiones y diagnóstico](scripts/README.md)
+
+## Documentación
+
+| Documento | Formatos |
+| --- | --- |
+| Manual de usuario | [PDF](docs/Guia_de_Uso_TIKU.pdf) · [Word](docs/Guia_de_Uso_TIKU.docx) |
+| Informe académico | [PDF](docs/informe_final_tiku.pdf) · [Word](docs/informe_final_tiku.docx) |
+| Arquitectura y API interna | [Implementación de la entrega](docs/contrato_de_arquitectura_y_api_interna_v1_6.md#implementación-de-la-entrega) |
+| Validación | [Pruebas y evidencias](docs/validacion.md) |
 
 ## ✨ Características
 
@@ -60,6 +77,7 @@ La instalación inicial descarga dependencias de PyPI. Las consultas conectadas 
 ```text
 TIKU/
 │
+├── INSTALAR_TIKU.bat          # Instalación en Windows con doble clic.
 ├── app/
 │   ├── backend/                 # Núcleo RV32I, contratos, sesión, persistencia y asistente DeepSeek.
 │   └── frontend/                # Constructor Qt, camino de datos, animaciones, audio, guía, inspectores y panel del tutor.
@@ -71,33 +89,14 @@ TIKU/
 │   ├── Guia_de_Uso_TIKU.pdf     # Guía práctica independiente (también en .docx).
 │   ├── informe_final_tiku.pdf   # Informe académico (también en .docx).
 │   ├── validacion.md            # Pruebas, trazabilidad, comandos y alcance de la verificación.
-│   └── entrega_local/           # Copia académica local con carátula completa.
+│   └── contrato_de_arquitectura_y_api_interna_v1_6.md
 ├── public/
 │   ├── evidencias/              # Capturas de TIKU.
 │   └── diagramas/               # Diagramas SVG editables (incluye tutor_deepseek.svg).
 ├── CONVENTIONS.md               # Convenciones de trabajo y commits del equipo.
 └── dist/
-    └── TIKU.exe                 # Ejecutable compilado para Windows 64-bit.
+    └── TIKU.exe                 # Ejecutable generado localmente para Windows x64.
 ```
-
-## 🚀 Ejecución, pruebas y compilación
-
-### Ejecutable en Windows
-1. Abre `dist/TIKU.exe` desde la entrega local en Windows de 64 bits.
-2. Consulta la [Guía de uso en PDF](docs/Guia_de_Uso_TIKU.pdf) para instalación y solución de problemas.
-
-### Compilar desde el ZIP de GitHub
-
-Abre la rama V3, selecciona **Code → Download ZIP** y usa **Extraer todo** en Windows. Entra a la carpeta que contiene `scripts` y abre PowerShell allí. TIKU admite CPython **3.12 x64**. Si tienes `uv`, puedes añadir `-InstalarPython` al primer comando para obtener un intérprete local compatible. [Rama V3](https://github.com/TomJordan1/Proy_Arqui2_2026_2/tree/feature/v3-qa-stabilization) · [ZIP de V3](https://github.com/TomJordan1/Proy_Arqui2_2026_2/archive/refs/heads/feature/v3-qa-stabilization.zip) · [Requisitos y versiones](scripts/README.md)
-
-```powershell
-Test-Path .\scripts\tiku.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion compilar
-Get-Item .\dist\TIKU.exe
-```
-
-El primer comando debe devolver `True`. La instalación crea `.venv` y descarga las dependencias. **Compilar** genera `dist/TIKU.exe` con Python, Qt y sus complementos. Los modos **ejecutar** y **probar** abren TIKU desde el código y ejecutan pytest, respectivamente. [Guía ilustrada en PDF](docs/Guia_de_Uso_TIKU.pdf)
 
 ## Entrada y salida con ECALL
 
@@ -156,4 +155,4 @@ Con «Inserta addi x5, x0, 25» puedes revisar una edición local antes de aplic
 
 ## 🤝 Colaboración
 
-La revisión V3 se publica en `feature/v3-qa-stabilization`. Para futuros cambios, sincroniza `main`, crea una rama de trabajo, ejecuta la suite y abre un *pull request* antes de integrar. [Convenciones del equipo](CONVENTIONS.md)
+La entrega definitiva se publica en `feature/final-documentation-installer`. Para futuros cambios, sincroniza `main`, crea una rama de trabajo, ejecuta la suite y abre un *pull request* antes de integrar. [Convenciones del equipo](CONVENTIONS.md)

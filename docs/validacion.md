@@ -1,5 +1,24 @@
 # Validación de TIKU
 
+## Validación de la entrega definitiva
+
+La entrega conserva la implementación del equipo de `1e80a39`. El 10 de diciembre de 2026 se probó el BAT versionado desde un clon Git independiente en una ruta local con espacios. El clon comenzó sin `.venv`, `build`, `dist` ni caché de paquetes del proyecto. La prueba se ejecutó en Windows 11 x64, compilación 26300, con Windows PowerShell 5.1 y un `PATH` que solo contenía rutas del sistema.
+
+| Caso | Resultado |
+| --- | --- |
+| Rechazar la descarga inicial | Código 1 en «Preparando Python», con diagnóstico y sin EXE. |
+| Primera instalación | Se descargó uv 0.11.25, se verificó su ZIP con SHA-256 y se obtuvo CPython 3.12.13 x64. pip descargó los requisitos en el entorno local y confirmó su consistencia con `pip check`. |
+| Empaquetado y arranque | PyInstaller 6.22.3 generó un PE x64. La comprobación de contenido confirmó Python, Qt para Windows, TLS, multimedia, SVG y 49 módulos propios. Responder **S** al aviso final abrió la ventana de TIKU. |
+| Segunda instalación | Se reutilizó `.venv`, sin volver a descargar las dependencias. Se reconstruyó el EXE. |
+| Recuperar el entorno | Al simular un `pyvenv.cfg` ausente, el BAT conservó el entorno anterior y creó otro con el mismo CPython local. |
+| Fallo controlado de recurso | Al retirar temporalmente el logo del clon de prueba, el instalador identificó la etapa y el archivo, registró el fallo y devolvió 1. Se comprobó que el EXE anterior conservaba su SHA-256. |
+| Ejecutable por separado | Se abrió una copia aislada, con rutas de Windows en el `PATH`. Windows UI Automation confirmó `x3 = 12`, `PC = 0x000C`, pantalla completa, `Suma = 17` para `25` y `−8`, el tutor flotante y el campo de clave enmascarado. |
+| Regresión del código culminado | **163 pruebas aprobadas** con el complemento nativo de Qt. El transporte de DeepSeek fue simulado en la suite y las pruebas de arranque usaron funciones locales. |
+
+El ejecutable de la primera compilación, utilizado en la prueba portátil, midió **54 257 176 bytes**. Su SHA-256 es `9d45868cd4ab0182bd69acb6a9dddaaa147fc140e77c4a4a96858902f4ed6bde`. Compilaciones posteriores pueden generar un SHA-256 distinto. El registro de instalación se genera localmente en `build/instalacion.log`.
+
+La prueba portátil se ejecutó en el mismo Windows 11, desde una carpeta sin el código ni el entorno virtual. La compatibilidad con Windows 10 y el arranque en otro equipo con Python ausente del sistema quedan pendientes de una prueba en esos equipos. Esta entrega utilizó **cero solicitudes reales** a DeepSeek.
+
 ## Recuperación de TukiTuki AI
 
 La auditoría local comparó el tutor de `2583c2c`, la integración de V3 en `5120e0a` y TukiTuki AI en `dc4ccfc`. Detectó tres regresiones: el límite diario heredado sumaba bytes del mensaje y salida máxima antes de cada petición, las consultas ambiguas podían perder la respuesta del modelo y los turnos complejos competían por un plazo total de 15 segundos. Se recuperó la entrega de respuestas del tutor anterior y se conservaron las herramientas, vistas previas, permisos y ventana flotante.
