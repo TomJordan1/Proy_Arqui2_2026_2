@@ -176,3 +176,20 @@ def test_stream_collects_tool_fragments_and_rejects_incomplete_stream(api):
     bad_job = client.post_chat("ficticia", {"stream": True})
     requests[-1][2].resolve(200, sse_event(finish="stop"))
     assert errors == [(bad_job, "response")]
+
+
+def test_stream_tool_continuation_ignores_null_and_empty_metadata(api):
+    client, requests, received, errors = api
+    job = client.post_chat("ficticia", {"stream": True})
+    reply = requests[-1][2]
+    first = {"index": 0, "id": "call_1", "type": "function",
+             "function": {"name": "get_simulator_detail", "arguments": '{"scope":'}}
+    reply.push(sse_event({"tool_calls": [first]}))
+    continuation = {"index": 0, "id": None, "type": None,
+                    "function": {"name": "", "arguments": '"estado"}'}}
+    reply.resolve(200, sse_event({"tool_calls": [continuation]}) + sse_event(finish="tool_calls") + b"data: [DONE]\n\n")
+    assert received[-1][0] == job and not errors
+    result = ResponseParser.completion(received[-1][1])
+    assert result.calls[0].call_id == "call_1"
+    assert result.calls[0].name == "get_simulator_detail"
+    assert json.loads(result.calls[0].arguments) == {"scope": "estado"}

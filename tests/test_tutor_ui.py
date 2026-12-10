@@ -316,3 +316,24 @@ def test_markdown_headings_have_uniform_compact_size_and_no_raw_html(desk):
     # Verificar que <b> no se interpretó como negrita HTML
     raw_b = doc.find("crudo", 0)
     assert not raw_b.isNull() and raw_b.charFormat().fontWeight() != QFont.Weight.Bold
+
+
+def test_split_reply_preserves_latest_code_for_copy_button(desk):
+    window, client = desk
+    dock, tutor = window.builder_dock, window.tutor
+    panel = dock.panel
+    click(dock.tutor_tab)
+    assert tutor.configure(TEST_KEY, False)
+    assert tutor.ask("Dame un programa y explícalo en detalle")
+    code = "addi x1, x0, 3\naddi x2, x1, 4"
+    reply = (
+        f"```asm\n{code}\n```\n\n"
+        + ("La primera instrucción inicializa x1 con el valor inmediato 3 usando x0 como base fija. " * 6).strip()
+        + "\n\n"
+        + ("La segunda instrucción suma 4 al contenido de x1 y guarda el resultado final 7 en x2. " * 6).strip()
+    )
+    client.respond(answer(reply))
+    assert panel.history.latest_code == code
+    assert code in panel.history.latest_reply
+    assert "resultado final 7 en x2" in panel.history.latest_reply
+    assert panel.copy_code.isVisible()

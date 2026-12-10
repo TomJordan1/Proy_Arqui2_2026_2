@@ -1132,6 +1132,8 @@ class AssistantController(QObject):
 
     def _finish_turn(self, text: str) -> None:
         turn = self._turn
+        current = self._facade.capture()
+        stale = bool((turn.preview or turn.action) and current.revision != turn.view.revision)
         if turn.kind == "exercise":
             try:
                 exercise = ResponseParser.exercise(text, facade=self._facade)
@@ -1162,27 +1164,28 @@ class AssistantController(QObject):
             text = f"Pista {self.hint_level}/3: {text}"
             self._turns.append((turn.prompt, text))
         else:
-            stored = text
-            if turn.preview is not None:
+            if stale:
+                text = "El simulador cambió mientras se preparaba la propuesta. Solicítala de nuevo."
+                stored = text
+            elif turn.preview is not None:
                 stored = f"{text}\n[Propuesta ({turn.preview.mode}): {turn.preview.assembly_text[:320]}]"
             elif turn.action is not None:
                 stored = f"{text}\n[Acción propuesta: {turn.action.label}]"
+            else:
+                stored = text
             self._turns.append((turn.prompt, stored))
         self._halt()
         self.balance_available = True
         self._set_status(TutorStatus.CONNECTED, "TukiTuki AI respondió.")
         if turn.kind != "consult":
             self.exercise_changed.emit()
-        current = self._facade.capture()
-        if (turn.preview or turn.action) and current.revision != turn.view.revision:
-            text = "El simulador cambió mientras se preparaba la propuesta. Solicítala de nuevo."
-        elif turn.preview is not None:
+        if not stale and turn.preview is not None:
             self.preview = turn.preview
             self.proposal_ready.emit(self.preview)
-        elif turn.action is not None:
+        elif not stale and turn.action is not None:
             self.pending_action = (turn.action, turn.view.revision)
             self.interaction_changed.emit()
-        elif turn.preferred in (PROPOSE, SOURCE):
+        elif not stale and turn.preferred in (PROPOSE, SOURCE):
             self._add("TukiTuki AI", "La consulta no produjo una vista previa válida.")
         if turn.kind == "consult" and (
             current.snapshot.program_version != turn.view.snapshot.program_version

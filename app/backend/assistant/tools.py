@@ -112,10 +112,13 @@ class ToolHandlers:
             return ToolResult({"salida": self._facade.console_output(500), "esperando_entrada": bool(view.pending_input)})
         if scope == "registros":
             params = object_fields(params, set(), {"registers"})
-            indices = params.get("registers", sorted(view.snapshot.used_registers))
-            if not isinstance(indices, list) or not 1 <= len(indices) <= 32:
-                raise ProtocolError("Solicita entre 1 y 32 registros.")
-            indices = [int_field(index, 0, 31) for index in indices]
+            if "registers" in params:
+                indices = params["registers"]
+                if not isinstance(indices, list) or not 1 <= len(indices) <= 32:
+                    raise ProtocolError("Solicita entre 1 y 32 registros.")
+                indices = [int_field(index, 0, 31) for index in indices]
+            else:
+                indices = sorted(view.snapshot.used_registers)
             return ToolResult({"registros": {f"x{i}": view.snapshot.registers[i] for i in indices}})
         if scope == "memoria":
             params = object_fields(params, {"start"}, {"words"})

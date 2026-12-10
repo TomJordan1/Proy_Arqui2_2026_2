@@ -173,6 +173,7 @@ class TutorHistory(QTextBrowser):
         self._body: QTextCursor | None = None
         self.latest_code = ""
         self.latest_reply = ""
+        self._last_source = ""
 
     def _end(self) -> QTextCursor:
         cursor = QTextCursor(self.document())
@@ -232,11 +233,17 @@ class TutorHistory(QTextBrowser):
                 QTextCursor(body_block).setBlockFormat(nxt_fmt)
                 if nxt_list is not None:
                     nxt_list.add(body_block)
-            self.latest_reply = message.text
             code = _CODE.findall(text)
-            self.latest_code = code[-1][1] if code else ""
+            if self._last_source == message.source and self.latest_reply:
+                self.latest_reply = f"{self.latest_reply}\n\n{message.text}"
+                if code:
+                    self.latest_code = code[-1][1]
+            else:
+                self.latest_reply = message.text
+                self.latest_code = code[-1][1] if code else ""
         else:
             cursor.insertText(message.text)
+        self._last_source = message.source
         if len(self._starts) > _LOCAL_LIMIT:
             self._starts.popleft()
             trim = QTextCursor(self.document())
@@ -276,6 +283,7 @@ class TutorHistory(QTextBrowser):
         self._progress = self._body = None
         self.latest_code = ""
         self.latest_reply = ""
+        self._last_source = ""
         self.clear()
 
     def copy_code(self) -> None:

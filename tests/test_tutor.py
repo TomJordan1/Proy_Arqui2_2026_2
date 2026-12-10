@@ -690,3 +690,32 @@ def test_local_action_rejects_este_componente_for_focus_and_block():
     assert local_action("enfoca este componente") is None
     assert local_action("resalta este componente") is None
     assert local_action("mueve este componente derecha") == Action("move", ("selección", 12, 0))
+
+
+def test_detail_registros_without_params_allows_empty_used_registers(tutor_fixture):
+    from app.backend.assistant.tools import ToolHandlers
+
+    _tutor, session, _client, _ = tutor_fixture
+    facade = SimulationFacade(session)
+    handlers = ToolHandlers(facade)
+    view = facade.capture()
+    assert view.snapshot.used_registers == frozenset({0})
+    assert handlers.detail({"scope": "registros"}, view).data == {"registros": {"x0": 0}}
+    empty_view = replace(view, snapshot=replace(view.snapshot, used_registers=frozenset()))
+    assert handlers.detail({"scope": "registros"}, empty_view).data == {"registros": {}}
+    with pytest.raises(ProtocolError):
+        handlers.detail({"scope": "registros", "params": {"registers": []}}, view)
+
+
+def test_stale_proposal_does_not_record_proposal_tag_in_memory(tutor_fixture):
+    from app.backend.contracts import Mnemonic, TileNode
+
+    tutor, session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    assert tutor.ask("Propón cargar 12 en x3", PROPOSE)
+    client.respond(tool_calls(call_tool(PROPOSE, proposal())))
+    session.set_draft(replace(session.draft, tiles=(TileNode(Mnemonic.ADDI, rd=1, rs1=0, imm=1),)))
+    client.respond(answer("Propongo cargar 12 en x3."))
+    assert tutor.preview is None
+    assert "El simulador cambió" in tutor.transcript[-1].text
+    assert "[Propuesta" not in tutor._turns[-1][1]

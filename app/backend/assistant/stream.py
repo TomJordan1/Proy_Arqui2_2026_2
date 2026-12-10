@@ -63,15 +63,17 @@ class SseCompletion:
             raise ValueError("La respuesta excede el límite de herramientas.")
         tool = self._tools.setdefault(index, {"function": {"arguments": ""}})
         for key in ("id", "type"):
-            if key in update:
-                if key in tool and tool[key] != update[key]:
+            value = update.get(key)
+            if value:
+                if key in tool and tool[key] != value:
                     raise ValueError("La herramienta cambió durante la respuesta.")
-                tool[key] = update[key]
-        function = update.get("function", {})
-        if "name" in function:
-            if "name" in tool["function"] and tool["function"]["name"] != function["name"]:
+                tool[key] = value
+        function = update.get("function") or {}
+        name = function.get("name")
+        if name:
+            if "name" in tool["function"] and tool["function"]["name"] != name:
                 raise ValueError("La herramienta cambió durante la respuesta.")
-            tool["function"]["name"] = function["name"]
+            tool["function"]["name"] = name
         if function.get("arguments"):
             tool["function"]["arguments"] += function["arguments"]
             if len(tool["function"]["arguments"]) > 28000:
