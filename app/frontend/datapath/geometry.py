@@ -41,6 +41,24 @@ WIRES = {
     "bus-wb-reg": Wire(((914, 267), (914, 336), (364, 336), (364, 302)), "Write-Back (rd)", (630, 326)),
 }
 
+ENDPOINTS = {
+    "bus-muxpc-pc": (BlockId.MUXPC, BlockId.PC),
+    "bus-pc-imem": (BlockId.PC, BlockId.IMEM),
+    "bus-pc-update": (BlockId.PC, BlockId.MUXPC),
+    "bus-branch-muxpc": (BlockId.CONTROL, BlockId.MUXPC),
+    "bus-imem-ctrl": (BlockId.IMEM, BlockId.CONTROL),
+    "bus-imem-reg": (BlockId.IMEM, BlockId.REGFILE),
+    "bus-ctrl-reg": (BlockId.CONTROL, BlockId.REGFILE),
+    "bus-ctrl-alu": (BlockId.CONTROL, BlockId.ALU),
+    "bus-ctrl-dmem": (BlockId.CONTROL, BlockId.DMEM),
+    "bus-reg-alu1": (BlockId.REGFILE, BlockId.ALU),
+    "bus-reg-alu2": (BlockId.REGFILE, BlockId.ALU),
+    "bus-alu-dmem": (BlockId.ALU, BlockId.DMEM),
+    "bus-dmem-muxwb": (BlockId.DMEM, BlockId.MUXWB),
+    "bus-alu-muxwb": (BlockId.ALU, BlockId.MUXWB),
+    "bus-wb-reg": (BlockId.MUXWB, BlockId.REGFILE),
+}
+
 
 @dataclass(frozen=True)
 class Node:

@@ -6,7 +6,7 @@ from stat import FILE_ATTRIBUTE_REPARSE_POINT, S_ISDIR, S_ISREG
 from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
 
-from app.backend.contracts import MAX_INSTRUCTIONS, Mnemonic, ProgramDraft, SavedProgram, TileNode
+from app.backend.contracts import DATA_SIZE, MAX_INSTRUCTIONS, Mnemonic, ProgramDraft, SavedProgram, TileNode
 
 
 class ProgramRepository:
@@ -66,9 +66,13 @@ class ProgramRepository:
             if not isinstance(data, list) or len(data) > MAX_INSTRUCTIONS or not isinstance(title, str):
                 raise ValueError("Estructura de programa inválida.")
             tiles = tuple(self._tile(item) for item in data)
+            encoded = record.get("data", "")
+            if not isinstance(encoded, str) or len(encoded) > DATA_SIZE * 2:
+                raise ValueError("Datos iniciales inválidos.")
+            initial = bytes.fromhex(encoded)
         except (KeyError, TypeError, ValueError, RecursionError) as error:
             raise ValueError(f"El archivo «{path.name}» no contiene un programa TIKU válido.") from error
-        return SavedProgram(path.stem, ProgramDraft(title, tiles))
+        return SavedProgram(path.stem, ProgramDraft(title, tiles, initial))
 
     @staticmethod
     def _tile(data: dict) -> TileNode:
@@ -100,6 +104,10 @@ class ProgramRepository:
     def _write(self, path: Path, draft: ProgramDraft, original) -> SavedProgram:
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {"version": self.VERSION, "title": draft.title, "tiles": [asdict(tile) for tile in draft.tiles]}
+        if draft.data:
+            if not isinstance(draft.data, bytes) or len(draft.data) > DATA_SIZE:
+                raise ValueError("Los datos iniciales deben caber en DMEM.")
+            record["data"] = draft.data.hex()
         document = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         if len(document) > self.MAX_FILE_BYTES:
             raise ValueError("El programa excede el tamaño admitido para la biblioteca.")

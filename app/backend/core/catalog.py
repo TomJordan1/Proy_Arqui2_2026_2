@@ -1,4 +1,4 @@
-"""Codificaciones, formas de operandos y descripciones de las 18 instrucciones."""
+"""Codificaciones de las instrucciones RV32I y de la llamada al entorno educativo."""
 from app.backend.contracts import Family, Format, InstructionSpec, Mnemonic, Operand
 
 RD, RS1, RS2, IMM, TARGET = Operand
@@ -45,6 +45,8 @@ INSTRUCTION_CATALOG: dict[Mnemonic, InstructionSpec] = {
         InstructionSpec(Mnemonic.JAL, Format.J, Family.FLOW, 0x6F, None, None, (RD, TARGET),
                         "rd, etiqueta", "Salta a una etiqueta y deja PC + 4 en rd."),
         _i(Mnemonic.JALR, Family.FLOW, 0x67, 0, "Salta a rs1 + imm, limpiando el bit 0.", True),
+        InstructionSpec(Mnemonic.ECALL, Format.SYSTEM, Family.FLOW, 0x73, None, None, (),
+                        "", "Solicita un servicio de la consola educativa. a7 identifica el servicio."),
     )
 }
 

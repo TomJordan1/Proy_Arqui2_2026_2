@@ -1,4 +1,4 @@
-"""Los seis ejemplos de verificación del informe, disponibles sin archivos externos."""
+"""Ejemplos de verificación y de consola, disponibles sin archivos externos."""
 from app.backend.contracts import SavedProgram
 from app.backend.core.assembler import parse_assembly_to_draft
 
@@ -54,6 +54,75 @@ subrutina:
     jalr x0, 0(x1)
 fin:
     addi x7, x6, 0
+"""),
+    ("Consola · suma de dos enteros", r"""
+.data
+primero: .asciz "Primer entero: "
+segundo: .asciz "Segundo entero: "
+salida: .asciz "Suma = "
+.text
+la a0, primero
+li a7, 4
+ecall
+li a7, 5
+ecall
+mv t0, a0
+la a0, segundo
+li a7, 4
+ecall
+li a7, 5
+ecall
+add t0, t0, a0
+la a0, salida
+li a7, 4
+ecall
+mv a0, t0
+li a7, 1
+ecall
+li a0, 10
+li a7, 11
+ecall
+li a7, 10
+ecall
+"""),
+    ("Consola · eco de texto y carácter", r"""
+.data
+inicio: .asciz "Escribe una línea: "
+buffer: .space 80
+otro: .asciz "Escribe un carácter: "
+.text
+la a0, inicio
+li a7, 4
+ecall
+la a0, buffer
+li a1, 80
+li a7, 8
+ecall
+li a7, 4
+ecall
+la a0, otro
+ecall
+li a7, 12
+ecall
+li a7, 11
+ecall
+li a0, 10
+ecall
+li a7, 10
+ecall
+"""),
+    ("Consola · contar con un bucle", """
+li t0, 3
+cuenta: mv a0, t0
+li a7, 1
+ecall
+li a0, 10
+li a7, 11
+ecall
+addi t0, t0, -1
+bne t0, zero, cuenta
+li a7, 10
+ecall
 """),
 )
 

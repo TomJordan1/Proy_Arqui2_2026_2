@@ -80,6 +80,11 @@ class PacketAnimator(QObject):
         self.launched.clear()
         self.arrived.clear()
 
+    def update_paths(self, paths: dict[str, QPainterPath]) -> None:
+        self.samples.update({key: _sample_path(path) for key, path in paths.items()})
+        if self.items:
+            self._move(self.animation.currentValue())
+
     def play(self, transfers: tuple[BusTransfer, ...], ms: int) -> None:
         self.stop()
         if not transfers:

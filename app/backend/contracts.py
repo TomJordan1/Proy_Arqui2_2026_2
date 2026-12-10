@@ -34,6 +34,7 @@ class Mnemonic(StrEnum):
     BNE = "bne"
     LUI = "lui"
     JAL = "jal"
+    ECALL = "ecall"
 
 
 class Format(StrEnum):
@@ -43,6 +44,7 @@ class Format(StrEnum):
     B = "B"
     U = "U"
     J = "J"
+    SYSTEM = "SYS"
 
 
 class Family(StrEnum):
@@ -77,6 +79,7 @@ class SessionState(StrEnum):
     READY = "Preparado"
     RUNNING = "En ejecución"
     PAUSED = "En pausa"
+    WAITING = "Esperando entrada"
     FINISHED = "Finalizado"
     ERROR = "Error"
 
@@ -111,6 +114,7 @@ class TileNode:
 class ProgramDraft:
     title: str = "Sin título"
     tiles: tuple[TileNode, ...] = ()
+    data: bytes = b""
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +201,37 @@ class CpuSnapshot:
     registers: tuple[int, ...] = (0,) * 32
     memory: bytes = bytes(DATA_SIZE)
     used_registers: frozenset[int] = frozenset({0})
+    halted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConsoleRequest:
+    service: int
+    pc: int
+    address: int = 0
+    capacity: int = 0
+
+    @property
+    def prompt(self) -> str:
+        if self.service == 8:
+            return f"Escribe una cadena. El búfer admite {self.capacity} bytes incluido el terminador."
+        return "Escribe un entero de 32 bits." if self.service == 5 else "Escribe un carácter."
+
+
+@dataclass(frozen=True, slots=True)
+class ConsoleEffect:
+    service: int
+    summary: str
+    output: str | None = None
+    entered: str | None = None
+    address: int | None = None
+    size: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ConsoleEntry:
+    kind: Literal["output", "input", "error", "exit"]
+    text: str
 
 
 _EMPTY_NOTES: Mapping[BlockId, str] = MappingProxyType({})
@@ -218,6 +253,7 @@ class StepTrace:
     branch_target: int | None = None
     branch_taken: bool | None = None
     x0_discarded: bool = False
+    console: ConsoleEffect | None = None
     _phases: tuple[PhaseTrace, ...] | None = field(default=None, repr=False, compare=False)
     _guide: tuple[PhaseGuideEntry, ...] | None = field(default=None, repr=False, compare=False)
     _component_notes: Mapping[BlockId, str] | None = field(default=None, repr=False, compare=False)
@@ -277,6 +313,13 @@ class BatchResult:
 
 
 @dataclass(frozen=True, slots=True)
+class RunOutcome:
+    steps: int
+    pc: int
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class SavedProgram:
     program_id: str
     draft: ProgramDraft
@@ -294,6 +337,8 @@ class SimulationView:
     phase_index: int
     state: SessionState
     history: tuple[StepTrace, ...]
+    pending_input: ConsoleRequest | None = None
+    revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,6 +349,8 @@ class ProposalPreview:
     diagnostics: tuple[Diagnostic, ...]
     program_version: int
     rows: tuple[ListingRow, ...]
+    data: bytes | None = None
+    revision: int | None = None
 
 
 class TutorStatus(StrEnum):
@@ -317,7 +364,7 @@ class TutorStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class TutorMessage:
-    source: Literal["Tú", "Tutor TIKU", "Referencia local", "TIKU"]
+    source: Literal["Tú", "TukiTuki AI", "Referencia local", "TIKU"]
     text: str
 
 

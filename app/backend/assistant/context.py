@@ -20,7 +20,8 @@ _FIXED = {
 _MAP = ("TIKU usa x0 a x31, IMEM 0x0000–0x03FF y DMEM little-endian 0x1000–0x13FF, "
         "con palabras alineadas a 4 bytes y módulo 2³². Los saltos directos usan etiquetas, "
         "JALR pone a cero el bit 0 y un salto tomado exige una instrucción cargada. "
-        "Usa mnemónicos del catálogo, con registros numéricos y sin pseudoinstrucciones ni directivas.")
+        "ECALL usa a7 y servicios educativos 1, 4, 5, 8, 10, 11 y 12. Añade sus argumentos en a0/a1. "
+        "Al generar texto ASM puedes usar li, la, mv, j, nop, ret y directivas .data, .text, .asciz, .space y .word.")
 
 
 def compact_json(value: object) -> str:
@@ -58,9 +59,9 @@ class KnowledgeBase:
 class ContextManager:
     @staticmethod
     def compact(view: SimulationView, question: str = "", *, include_program: bool = True) -> dict:
-        focus_pc = view.trace.pc_before if view.trace else view.visual_pc
+        focus_pc = view.trace.pc_before if view.trace and not view.pending_input else view.visual_pc
         start = max(0, min(focus_pc // 4 - 1, len(view.listing.rows) - 3))
-        operands = view.trace.instruction.assembly if view.trace else (
+        operands = view.trace.instruction.assembly if view.trace and not view.pending_input else (
             view.listing.rows[focus_pc // 4].assembly if 0 <= focus_pc // 4 < len(view.listing.rows) else "")
         register_terms = re.compile(r"\bx([0-9]|[12][0-9]|3[01])\b", re.I)
         indices = tuple(dict.fromkeys(map(int, register_terms.findall(question + "\n" + operands))))[:8]
@@ -83,15 +84,17 @@ class ContextManager:
             "version": view.snapshot.program_version,
             "paso": view.snapshot.step,
             "ultimo_paso_confirmado": view.confirmed.step,
-            "fase": _PHASES[view.phase_index] if 0 <= view.phase_index < 4 else None,
+            "fase": _PHASES[view.phase_index] if 0 <= view.phase_index < 4 and not view.pending_input else None,
             "pc_visible": f"0x{view.visual_pc:04X}",
             "pc_confirmado_en_esta_traza": f"0x{view.snapshot.pc:04X}",
             "registros_relevantes": {f"x{i}": view.snapshot.registers[i] for i in indices},
             "memoria_relevante": memory,
-            "traza": ContextManager.trace(view.trace, view.phase_index) if view.trace else None,
+            "traza": ContextManager.trace(view.trace, view.phase_index) if view.trace and not view.pending_input else None,
             "diagnostico": asdict(view.diagnostic) if view.diagnostic else (
                 asdict(view.listing.diagnostics[0]) if view.listing.diagnostics else None),
         }
+        if view.pending_input:
+            context["entrada_pendiente"] = {"servicio": view.pending_input.service, "pc": context["pc_visible"]}
         if include_program:
             context["programa"] = {"total_fichas": len(view.draft.tiles), "desde_ficha": start,
                                    "filas": [ContextManager.row(row) for row in view.listing.rows[start:start + 3]]}

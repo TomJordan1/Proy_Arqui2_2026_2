@@ -37,6 +37,8 @@ def encode(tile: TileNode, spec: InstructionSpec, offset: int = 0) -> int:
         case Format.J:
             return (spec.opcode | rd | (offset & 0xFF000) | ((offset & 0x800) << 9)
                     | ((offset & 0x7FE) << 20) | ((offset & 0x100000) << 11))
+        case Format.SYSTEM:
+            return spec.opcode
     raise ValueError(f"Formato desconocido: {spec.format}")
 
 
@@ -59,6 +61,10 @@ def decode(word: int) -> DecodedInstruction:
             or _DECODERS.get((opcode, None, None)))
     if spec is None:
         raise ValueError(f"Palabra de instrucción fuera del catálogo: 0x{word:08X}.")
+    if spec.format == Format.SYSTEM:
+        if word != spec.opcode:
+            raise ValueError(f"Palabra de sistema fuera del catálogo: 0x{word:08X}.")
+        return DecodedInstruction(spec, None, None, None, None)
     rd = (word >> 7) & 31
     rs1 = (word >> 15) & 31
     rs2 = (word >> 20) & 31
