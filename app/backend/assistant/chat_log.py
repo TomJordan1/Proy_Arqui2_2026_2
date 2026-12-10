@@ -1,4 +1,5 @@
 """Conversación local, independiente del contexto limitado del proveedor."""
+from datetime import datetime
 import json
 from pathlib import Path
 
@@ -55,7 +56,8 @@ class ChatLog:
         if not current:
             self.path.unlink(missing_ok=True)
             return
-        marker = '["TukiTuki AI","--- Nueva conversación ---",false]\n'.encode("utf-8")
+        stamp = datetime.now().strftime("%d/%m/%Y %H:%M")
+        marker = json.dumps(["TukiTuki AI", f"Chat antiguo (cerrado {stamp})", False], ensure_ascii=False).encode("utf-8") + b"\n"
         combined = self._read_bytes(self.archive_path) + marker + current
         if len(combined) > _CAPACITY:
             combined = combined[-_CAPACITY:].partition(b"\n")[2]

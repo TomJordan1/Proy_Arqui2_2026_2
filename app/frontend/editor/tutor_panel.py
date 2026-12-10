@@ -499,8 +499,10 @@ class TutorPanel(QFrame):
         current = self.tutor.full_transcript
         blocks: list[str] = []
         for m in previous:
-            if m.text in ("Conversación anterior", "--- Nueva conversación ---"):
-                blocks.append("─────────────── Nuevo chat ───────────────")
+            if m.text.startswith("Chat antiguo ("):
+                blocks.append(f"─────────── {m.text} ───────────")
+            elif m.text in ("Conversación anterior", "--- Nueva conversación ---"):
+                blocks.append("─────────── Chat antiguo ───────────")
             else:
                 blocks.append(f"{m.source}\n{m.text}")
         if previous and current:
