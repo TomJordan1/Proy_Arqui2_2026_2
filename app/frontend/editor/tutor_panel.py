@@ -1,5 +1,6 @@
 """Tutor permanente en la base del constructor."""
 from collections.abc import Callable
+from dataclasses import replace
 from html import escape
 
 from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, Signal
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.backend.assistant.actions import InteractionMode
-from app.backend.assistant.budget import LIMIT_RANGES, TutorLimits, Usage
+from app.backend.assistant.budget import Usage
 from app.backend.assistant.controller import AssistantController
 from app.backend.assistant.tools import ACTION, DETAIL, PROPOSE, SOURCE, VALIDATE
 from app.backend.contracts import (
@@ -159,17 +160,17 @@ class TutorPanel(QFrame):
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
         self.notice.setWordWrap(True)
         top.addWidget(self.notice, 1)
-        self.new_chat = _button("Nueva", "newTutorConversation", "Iniciar otra conversación y limpiar el contexto activo")
+        self.new_chat = _button("Nueva", "newTutorConversation", "Archivar esta conversación e iniciar otra")
         self.new_chat.setAccessibleName("Nueva conversación de TukiTuki AI")
         self.new_chat.clicked.connect(tutor.new_conversation)
         top.addWidget(self.new_chat)
         self.usage_button = _button("Consumo", "tutorUsage")
-        self.usage_button.setAccessibleName("Consumo y límites de TukiTuki AI")
+        self.usage_button.setAccessibleName("Consumo de TukiTuki AI")
         self.usage_button.clicked.connect(self._show_usage)
         top.addWidget(self.usage_button)
         self.history_button = _button("Historial", "fullTutorHistory", "Ver la conversación local completa")
         self.history_button.clicked.connect(self._show_history)
-        self.history_button.hide()
+        self.history_button.setVisible(self.tutor.has_older_messages)
         top.addWidget(self.history_button)
         self.cancel = _button("Cancelar", "cancelTutor", "Cancelar la solicitud en curso")
         self.cancel.clicked.connect(self._cancel_request)
@@ -450,7 +451,7 @@ class TutorPanel(QFrame):
 
     def _reset_history(self) -> None:
         self.history.reset()
-        self.history_button.hide()
+        self.history_button.setVisible(self.tutor.has_older_messages)
         self.copy_code.hide()
 
     def _show_history(self) -> None:
@@ -460,7 +461,8 @@ class TutorPanel(QFrame):
         column = QVBoxLayout(dialog)
         content = QPlainTextEdit(readOnly=True)
         content.setAccessibleName("Conversación local completa")
-        content.setPlainText("\n\n".join(f"{m.source}\n{m.text}" for m in self.tutor.full_transcript))
+        messages = self.tutor.previous_transcript + self.tutor.full_transcript
+        content.setPlainText("\n\n".join(f"{m.source}\n{m.text}" for m in messages))
         column.addWidget(content)
         dialog.exec()
         dialog.deleteLater()
@@ -469,18 +471,20 @@ class TutorPanel(QFrame):
     def _usage_line(label: str, usage: Usage) -> str:
         requests = "solicitud" if usage.requests == 1 else "solicitudes"
         return (f"{label} · {usage.total:,} tokens, {usage.requests} {requests}\n"
-                f"Entrada {usage.prompt:,} · salida {usage.output:,} · razonamiento incluido {usage.reasoning:,}\n"
-                f"Herramientas {usage.tools} · reintentos {usage.retries} · con uso estimado {usage.estimated}")
+                f"Entrada {usage.prompt:,} · de caché {usage.cached:,}\n"
+                f"Salida {usage.output:,} · razonamiento incluido {usage.reasoning:,}\n"
+                f"Herramientas {usage.tools} · reintentos {usage.retries} · sin datos de uso {usage.unreported}\n"
+                f"Solicitudes con estimación histórica {usage.estimated}")
 
     def _render_usage(self) -> None:
         today = self.tutor.daily_usage
-        self.usage_button.setToolTip(f"{today.total:,} tokens hoy · abre Consumo y límites"
-                                     if today is not None else "Consulta el presupuesto local")
+        self.usage_button.setToolTip(f"{today.total:,} tokens hoy · abre Consumo"
+                                     if today is not None else "Consulta el registro local")
 
     def _show_usage(self) -> None:
         self.tutor.refresh_usage()
         dialog = QDialog(self.window())
-        dialog.setWindowTitle("Consumo y límites de TukiTuki AI")
+        dialog.setWindowTitle("Consumo de TukiTuki AI")
         dialog.setMinimumWidth(440)
         column = QVBoxLayout(dialog)
         session = QLabel()
@@ -495,34 +499,31 @@ class TutorPanel(QFrame):
             if today is None:
                 daily.setText("El registro diario no está disponible.")
             else:
-                left = max(0, self.tutor.limits.daily_tokens - today.total)
-                daily.setText(self._usage_line("Hoy", today) + f"\nPresupuesto restante {left:,} tokens")
+                overall = self.tutor.accumulated_usage
+                daily.setText(self._usage_line("Hoy", today) +
+                              f"\nAcumulado del registro: {overall.total:,} tokens en {overall.requests} solicitudes.")
 
         update_usage()
         form = QFormLayout()
         enabled = QCheckBox("Permitir consultas a DeepSeek")
         enabled.setChecked(self.tutor.limits.enabled)
         form.addRow(enabled)
-        inputs = {}
-        labels = {
-            "input_tokens": "Entrada por solicitud", "output_tokens": "Salida por respuesta",
-            "model_calls": "Llamadas por interacción", "retries": "Reintentos recuperables",
-            "daily_tokens": "Presupuesto diario",
-            "tool_calls": "Herramientas por interacción",
-            "automatic_steps": "Instrucciones por ejecución local",
-            "automatic_seconds": "Segundos por ejecución local",
-            "result_chars": "Caracteres por resultado de herramienta",
-        }
-        for name, bounds in LIMIT_RANGES.items():
-            control = QSpinBox()
-            control.setRange(*bounds)
-            control.setValue(getattr(self.tutor.limits, name))
-            control.setAccessibleName(labels[name])
-            inputs[name] = control
-            form.addRow(labels[name], control)
+        use_limit = QCheckBox("Aplicar un límite diario voluntario")
+        limit = QSpinBox()
+        limit.setRange(1000, 1_000_000)
+        limit.setSuffix(" tokens")
+        limit.setAccessibleName("Tope voluntario del día")
+        daily_tokens = self.tutor.limits.daily_tokens
+        use_limit.setChecked(daily_tokens is not None)
+        limit.setEnabled(use_limit.isChecked())
+        limit.setValue(daily_tokens if daily_tokens is not None else 50_000)
+        use_limit.toggled.connect(limit.setEnabled)
+        form.addRow(use_limit, limit)
         column.addLayout(form)
-        note = QLabel("Una solicitud simultánea. El presupuesto se aplica a TIKU en este equipo. "
-                      "El saldo de DeepSeek se administra por separado.")
+        balance = self.tutor.balance_summary
+        note = QLabel((f"Último saldo comprobado en DeepSeek: {balance}.\n" if balance else
+                       "Consulta el saldo de DeepSeek desde Clave.\n") +
+                      "Si activas un tope local, se aplica al alcanzar el consumo registrado del día.")
         note.setWordWrap(True)
         column.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -533,7 +534,8 @@ class TutorPanel(QFrame):
         column.addWidget(buttons)
 
         def submit() -> None:
-            limits = TutorLimits(**{key: control.value() for key, control in inputs.items()}, enabled=enabled.isChecked())
+            limits = replace(self.tutor.limits, daily_tokens=limit.value() if use_limit.isChecked() else None,
+                             enabled=enabled.isChecked())
             if self.tutor.configure_limits(limits):
                 dialog.accept()
             else:

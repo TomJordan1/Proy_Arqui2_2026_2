@@ -366,6 +366,7 @@ class TutorStatus(StrEnum):
 class TutorMessage:
     source: Literal["Tú", "TukiTuki AI", "Referencia local", "TIKU"]
     text: str
+    contextual: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -100,8 +100,12 @@ def test_local_edits_are_checked_reversible_and_survive_budget_exhaustion(desk):
     original = session.draft
     assert tutor.configure(TEST_KEY, False)
     assert tutor.configure_limits(replace(tutor.limits, daily_tokens=1_000, automatic_steps=2))
-    assert not tutor.ask("Describe cómo funciona este programa")
-    assert not client.calls and "presupuesto" in tutor.notice
+    assert tutor.ask("Describe cómo funciona este programa")
+    response = answer("El programa suma dos enteros.")
+    response["usage"] = {"prompt_tokens": 980, "completion_tokens": 20, "total_tokens": 1000}
+    client.respond(response)
+    assert not tutor.ask("Explica la ejecución actual") and "límite diario" in tutor.notice
+    client.calls.clear()
     assert not tutor.ask("Ejecuta tres instrucciones")
     tutor.set_mode(InteractionMode.CONSULT)
     assert not tutor.ask("Dale play")
@@ -157,18 +161,18 @@ def test_network_suggestions_require_consent_and_reject_stale_state(desk):
     names = [item["function"]["name"] for item in client.calls[-1].payload["tools"]]
     assert ACTION in names
     client.respond(tool_calls(call_tool(ACTION, {"action": "focus", "arguments": ["ALU"]})))
-    client.respond(answer("La acción se ha preparado."))
+    assert len(client.calls) == 1
     assert tutor.pending_action and window.datapath.selected is None
     assert tutor.confirm_action() and window.datapath.selected == "ALU"
     other = "Podrías enfocar el lugar donde se guarda una instrucción"
     assert tutor.ask(other)
     client.respond(tool_calls(call_tool(ACTION, {"action": "focus", "arguments": ["IMEM"]})))
-    client.respond(answer("Confirma la acción."))
     session.step_phase()
     assert not tutor.confirm_action() and window.datapath.selected == "ALU"
     assert "cambió" in tutor.transcript[-1].text
     assert tutor.ask("Corrige mi código")
-    assert client.calls[-1].payload["tool_choice"]["function"]["name"] == SOURCE
+    assert client.calls[-1].payload["tool_choice"] == "auto"
+    assert SOURCE in [item["function"]["name"] for item in client.calls[-1].payload["tools"]]
     client.respond(tool_calls(call_tool(SOURCE, {
         "source": ".data\ntext: .asciz \"ok\"\n.text\nla a0, text\nli a7, 4\necall",
         "mode": "replace", "explanation_es": "Añade una salida de consola.",
@@ -177,6 +181,22 @@ def test_network_suggestions_require_consent_and_reject_stale_state(desk):
     client.respond(answer("Vista previa."))
     assert tutor.preview is None and "cambió" in tutor.transcript[-1].text
     assert tutor.daily_usage.tools == 3
+
+
+def test_language_conditions_are_not_executed_and_explanations_survive(desk):
+    window, client = desk
+    tutor, session = window.tutor, window.session
+    assert tutor.ask("Hola") and not client.calls
+    assert tutor.configure(TEST_KEY, False)
+    before = session.snapshot
+    for question in ("¿Qué hace el botón Play?", "No le des play todavía",
+                     "Dale play cuando hayas comprobado que el programa funciona correctamente",
+                     "¿Dale play?"):
+        assert tutor.ask(question)
+        client.respond(answer("Primero verifica las instrucciones y decide cuándo ejecutar."))
+        assert tutor.transcript[-1].text.startswith("Primero verifica")
+        assert session.state == SessionState.READY and session.snapshot is before
+    assert tutor.pending_action is None
 
 
 def test_streaming_uses_existing_chat_and_assembly_highlight(desk):

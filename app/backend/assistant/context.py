@@ -24,8 +24,8 @@ _MAP = ("TIKU usa x0 a x31, IMEM 0x0000–0x03FF y DMEM little-endian 0x1000–0
         "Al generar texto ASM puedes usar li, la, mv, j, nop, ret y directivas .data, .text, .asciz, .space y .word.")
 
 
-def compact_json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+def compact_json(value: object, *, sort_keys: bool = False) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False, sort_keys=sort_keys)
 
 
 class KnowledgeBase:
@@ -57,6 +57,38 @@ class KnowledgeBase:
 
 
 class ContextManager:
+    @staticmethod
+    def for_prompt(view: SimulationView, question: str, *, edit: bool = False, detailed: bool = False) -> dict:
+        """Selecciona datos de la misma vista; las herramientas pueden ampliar el detalle."""
+        rows = view.listing.rows
+        text = question.casefold()
+        data = {"estado": view.state.value, "pc": f"0x{view.visual_pc:04X}"}
+        full = bool(re.search(r"\b(?:todo el|completo|completa|íntegro)\b", text))
+        if detailed or (not edit and re.search(r"\b(?:paso|fase|alu|operando|actual|ejecut\w*)\b", text)):
+            state = ContextManager.compact(view, question, include_program=False)
+            data.update({key: state[key] for key in ("fase", "pc_visible", "paso", "registros_relevantes",
+                                                    "diagnostico", "traza") if state[key]})
+        mentioned = [int(index) for index in re.findall(r"\bx(\d{1,2})\b", text) if int(index) < 32]
+        if mentioned and "registros_relevantes" not in data:
+            data["registros"] = {f"x{i}": view.snapshot.registers[i] for i in mentioned}
+        if view.pending_input:
+            data["entrada_pendiente"] = view.pending_input.service
+        if edit or full or re.search(r"\b(?:programa|asm|ensamblador|c[oó]digo|instrucci[oó]n)\b", text):
+            selected = rows
+            if not full and len(rows) > 16:
+                fault = view.diagnostic or next(iter(view.listing.diagnostics), None)
+                focus = fault.pc if fault and fault.pc is not None else view.visual_pc
+                line = re.search(r"\bl[ií]nea\s+(\d{1,4})\b", text)
+                if line:
+                    focus = next((row.pc for row in rows if row.line == int(line[1])), focus)
+                index = max(0, min(focus // 4 - 4, len(rows) - 12))
+                selected = rows[index:index + 12]
+            data["programa"] = {"total": len(rows), "asm": [
+                [row.pc, row.line, " ".join((*[f"{label}:" for label in row.labels], row.assembly))]
+                for row in selected
+            ]}
+        return data
+
     @staticmethod
     def compact(view: SimulationView, question: str = "", *, include_program: bool = True) -> dict:
         focus_pc = view.trace.pc_before if view.trace and not view.pending_input else view.visual_pc
@@ -128,15 +160,14 @@ class ContextManager:
         }
 
     @staticmethod
-    def messages(turns: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
-        recent = tuple(turns)[-6:]
-        selected = []
-        size = 0
-        for question, answer in reversed(recent):
-            size += len(question) + len(answer)
-            if size > 4700:
-                break
-            selected.append((question, answer))
-        return [message for question, answer in reversed(selected)
+    def messages(turns: Iterable[tuple[str, str]], prompt: str = "") -> list[dict[str, str]]:
+        history = tuple(turns)
+        words = set(re.findall(r"\bx\d+\b|\b\w{4,}\b", prompt.casefold()))
+        older = [(len(words & set(re.findall(r"\bx\d+\b|\b\w{4,}\b", (q + " " + a).casefold()))), i)
+                 for i, (q, a) in enumerate(history[:-3])]
+        matches = [i for score, i in sorted(older, reverse=True) if score][:2]
+        indices = sorted((*matches, *range(max(0, len(history) - 3), len(history))))
+        selected = [(history[i][0][:1600], history[i][1][:1800]) for i in indices]
+        return [message for question, answer in selected
                 for message in ({"role": "user", "content": question},
                                 {"role": "assistant", "content": answer})]

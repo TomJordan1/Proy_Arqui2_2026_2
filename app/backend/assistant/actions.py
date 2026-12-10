@@ -190,7 +190,9 @@ _PATTERNS = (
 
 
 def local_action(prompt: str) -> Action | None:
-    entered = re.fullmatch(r'(?:por favor,? )?(?:introduce|ingresa) (?:el dato )?("[^\r\n]*"|[^\r\n]+)', prompt, re.I)
+    if prompt.startswith("¿") or prompt.endswith("?"):
+        return None
+    entered = re.fullmatch(r'(?:por favor,? )?(?:introduce|ingresa) (?:el dato )?("[^\r\n]*"|[^\s"]+)', prompt, re.I)
     if entered:
         text = entered[1]
         return Action("input", (text[1:-1] if len(text) > 1 and text.startswith('"') and text.endswith('"') else text,))
@@ -206,6 +208,6 @@ def local_action(prompt: str) -> Action | None:
 
 def action_intent(prompt: str) -> bool:
     text = normalize(prompt).strip("¿?¡! ")
-    return not text.startswith(("que ", "por que ", "como ", "explica ")) and bool(re.search(
-        r"\b(?:ejecut\w*|reinici\w*|paus\w*|enfoc\w*|resalt\w*|mueve|desplaz\w*|activa|desactiva|abre|oculta)\b", text
+    return not text.startswith(("no ", "nunca ", "que ", "por que ", "como ", "explica ")) and bool(re.search(
+        r"\b(?:play|arranc\w*|ejecut\w*|reinici\w*|paus\w*|enfoc\w*|resalt\w*|mueve|desplaz\w*|activa|desactiva|abre|oculta)\b", text
     ))

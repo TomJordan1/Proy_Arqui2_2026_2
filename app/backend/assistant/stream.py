@@ -49,7 +49,7 @@ class SseCompletion:
         for update in delta.get("tool_calls") or ():
             self._merge_tool(update)
         content = delta.get("content") or ""
-        if not isinstance(content, str) or self._length + len(content) > 8500:
+        if not isinstance(content, str) or self._length + len(content) > 24_000:
             raise ValueError("La respuesta excede el límite de texto.")
         if content:
             self._length += len(content)
@@ -59,7 +59,7 @@ class SseCompletion:
 
     def _merge_tool(self, update: dict) -> None:
         index = update["index"]
-        if type(index) is not int or index not in (0, 1):
+        if type(index) is not int or not 0 <= index < 8:
             raise ValueError("La respuesta excede el límite de herramientas.")
         tool = self._tools.setdefault(index, {"function": {"arguments": ""}})
         for key in ("id", "type"):

@@ -9,7 +9,7 @@ from app.backend.assistant.stream import SseCompletion
 
 MODEL = "deepseek-flash"
 API_BASE = "https://api.deepseek.com"
-TIMEOUT_MS = 15_000
+TIMEOUT_MS = 50_000
 _MAX_RESPONSE = 384 * 1024
 _ATTR = QNetworkRequest.Attribute
 _ENDPOINTS = {"chat": "/chat/completions", "balance": "/user/balance"}
@@ -32,7 +32,7 @@ _HTTP_ERRORS = {
     429: ApiFailure("limit", "DeepSeek alcanzó un límite de uso. Espera antes de intentar de nuevo."),
     504: ApiFailure("timeout", "DeepSeek agotó el tiempo de espera. Puedes volver a intentarlo."),
 }
-TIMEOUT = ApiFailure("timeout", "La consulta superó 15 segundos. Puedes volver a intentarlo.")
+TIMEOUT = ApiFailure("timeout", "Se agotó el tiempo de espera de DeepSeek. Puedes volver a intentarlo.")
 INVALID = ApiFailure("response", "DeepSeek devolvió una respuesta inválida. Intenta otra consulta.")
 _OFFLINE = ApiFailure("offline", "No se pudo conectar con DeepSeek. Comprueba la conexión a Internet.")
 _UNAVAILABLE = ApiFailure("service", "El servicio de DeepSeek no está disponible en este momento.")

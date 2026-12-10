@@ -1,4 +1,4 @@
-"""Presupuesto local persistente para solicitudes de TIKU."""
+"""Consumo informado por DeepSeek y preferencias locales de TukiTuki AI."""
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
@@ -9,40 +9,43 @@ from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
 
 
 class BudgetError(ValueError):
-    """Una solicitud no puede reservarse con los límites vigentes."""
+    """No pudo aplicarse una preferencia o escribirse el registro local."""
+
+
+class DailyLimit(BudgetError):
+    """El usuario alcanzó su tope diario voluntario."""
 
 
 LIMIT_RANGES = {
-    "input_tokens": (4096, 16_384),
-    "output_tokens": (256, 2048),
-    "model_calls": (1, 3),
+    "output_tokens": (256, 4096),
+    "model_calls": (1, 6),
     "retries": (0, 1),
-    "daily_tokens": (1000, 1_000_000),
-    "tool_calls": (1, 2),
+    "tool_calls": (1, 8),
     "automatic_steps": (1, 10_000),
     "automatic_seconds": (1, 180),
-    "result_chars": (512, 4096),
+    "result_chars": (512, 12_000),
 }
 
 
 @dataclass(frozen=True, slots=True)
 class TutorLimits:
-    input_tokens: int = 8192
-    output_tokens: int = 1024
-    model_calls: int = 3
+    output_tokens: int = 4096
+    model_calls: int = 6
     retries: int = 1
-    daily_tokens: int = 50_000
+    daily_tokens: int | None = None
     enabled: bool = True
-    tool_calls: int = 2
+    tool_calls: int = 8
     automatic_steps: int = 256
     automatic_seconds: int = 30
-    result_chars: int = 2048
+    result_chars: int = 8000
 
     def __post_init__(self) -> None:
         for name, (low, high) in LIMIT_RANGES.items():
             value = getattr(self, name)
             if type(value) is not int or not low <= value <= high:
                 raise ValueError("Un límite del tutor está fuera del intervalo admitido.")
+        if self.daily_tokens is not None and (type(self.daily_tokens) is not int or not 1000 <= self.daily_tokens <= 1_000_000):
+            raise ValueError("El límite diario voluntario está fuera del intervalo admitido.")
         if type(self.enabled) is not bool:
             raise ValueError("Estado del tutor inválido.")
 
@@ -56,6 +59,8 @@ class Usage:
     estimated: int = 0
     tools: int = 0
     retries: int = 0
+    cached: int = 0
+    unreported: int = 0
 
     @property
     def total(self) -> int:
@@ -74,7 +79,9 @@ class Usage:
             return None
         details = raw.get("completion_tokens_details")
         reasoning = details.get("reasoning_tokens", 0) if isinstance(details, dict) else 0
-        return cls(prompt, output, reasoning if type(reasoning) is int and 0 <= reasoning <= output else 0, 1)
+        cached = raw.get("prompt_cache_hit_tokens", 0)
+        return cls(prompt, output, reasoning if type(reasoning) is int and 0 <= reasoning <= output else 0,
+                   requests=1, cached=cached if type(cached) is int and 0 <= cached <= prompt else 0)
 
     def adjust(self, add: "Usage", subtract: "Usage") -> "Usage":
         return Usage(*(getattr(self, f.name) + getattr(add, f.name) - getattr(subtract, f.name)
@@ -85,10 +92,12 @@ class Usage:
 class Reservation:
     day: str
     usage: Usage
+    saved: bool
+    locked: bool
 
 
 class UsageLedger:
-    """Preautoriza tokens de entrada estimados y la salida máxima antes de transmitir."""
+    """Contabiliza solicitudes y concilia el uso confirmado por el proveedor."""
     def __init__(self, path: Path, *, today=date.today) -> None:
         self.path = path
         self._today = today
@@ -103,9 +112,17 @@ class UsageLedger:
             if len(raw) > 16384:
                 raise ValueError()
             data = json.loads(raw)
-            if data["version"] != 1:
+            version = data["version"]
+            if version not in (1, 2):
                 raise ValueError()
-            limits = TutorLimits(**data["limits"])
+            settings = data["limits"]
+            if version == 1:
+                # V1 no distinguía un tope heredado del predeterminado de uno elegido.
+                settings = {name: settings[name] for name in ("enabled", "automatic_steps", "automatic_seconds",
+                            "daily_tokens") if name in settings}
+                if settings.get("daily_tokens") == 50_000:
+                    settings["daily_tokens"] = None
+            limits = TutorLimits(**settings)
             totals = {day: Usage(**value) for day, value in data["days"].items()}
             for day, total in totals.items():
                 date.fromisoformat(day)
@@ -116,11 +133,11 @@ class UsageLedger:
         except FileNotFoundError:
             return TutorLimits(), {}
         except (AttributeError, KeyError, OSError, TypeError, ValueError, RecursionError) as error:
-            raise BudgetError("No se pudo leer el consumo local. Se detuvieron las solicitudes.") from error
+            raise BudgetError("El registro local de consumo no está disponible.") from error
 
     def _save(self, limits: TutorLimits, totals: dict[str, Usage]) -> None:
         days = sorted(totals)[-14:]
-        data = {"version": 1, "limits": asdict(limits), "days": {key: asdict(totals[key]) for key in days}}
+        data = {"version": 2, "limits": asdict(limits), "days": {key: asdict(totals[key]) for key in days}}
         payload = json.dumps(data, separators=(",", ":")).encode("utf-8")
         out = QSaveFile(str(self.path))
         if not out.open(QIODevice.OpenModeFlag.WriteOnly) or out.write(payload) != len(payload) or not out.commit():
@@ -144,49 +161,62 @@ class UsageLedger:
         limits, totals = self._read()
         return limits, totals.get(self._today().isoformat(), Usage())
 
+    def statistics(self) -> tuple[TutorLimits, Usage, Usage]:
+        limits, totals = self._read()
+        accumulated = Usage()
+        for day in totals.values():
+            accumulated = accumulated.adjust(day, Usage())
+        return limits, totals.get(self._today().isoformat(), Usage()), accumulated
+
     def configure(self, limits: TutorLimits) -> None:
         with self._writing():
             _, totals = self._read()
             self._save(limits, totals)
 
-    def reserve(self, prompt: int, output: int, *, retry: bool = False) -> Reservation:
-        if type(prompt) is not int or type(output) is not int or min(prompt, output) < 0:
-            raise BudgetError("La reserva del tutor es inválida.")
+    def reserve(self, *, retry: bool = False, enforce: bool = True) -> Reservation:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            raise BudgetError("No se pudo abrir el directorio del presupuesto local.") from error
-        if not self._inflight.tryLock(0):
+        except OSError:
+            pass
+        locked = self._inflight.tryLock(0)
+        if not locked and self._inflight.error() == QLockFile.LockError.LockFailedError:
             raise BudgetError("Hay una solicitud de DeepSeek en curso en otra ventana TIKU.")
-        charge = Usage(prompt, output, requests=1, estimated=int(prompt + output > 0), retries=int(retry))
+        charge = Usage(requests=1, retries=int(retry))
         day = self._today().isoformat()
+        saved = False
         try:
-            with self._writing():
-                limits, totals = self._read()
-                current = totals.get(day, Usage())
-                if not limits.enabled:
-                    raise BudgetError("La conexión de TukiTuki AI está desactivada.")
-                if prompt > limits.input_tokens or output > limits.output_tokens:
-                    raise BudgetError("La solicitud supera los límites configurados de entrada o salida.")
-                if current.total + charge.total > limits.daily_tokens:
-                    raise BudgetError("El presupuesto diario local no alcanza para esta solicitud. Revisa Consumo.")
-                totals[day] = current.adjust(charge, Usage())
-                self._save(limits, totals)
-                self.session = self.session.adjust(charge, Usage())
-        except Exception:
-            self._inflight.unlock()
-            raise
-        return Reservation(day, charge)
-
-    def close(self, reservation: Reservation, actual: Usage | None) -> None:
-        try:
-            if actual is not None:
-                actual = replace(actual, retries=reservation.usage.retries)
+            try:
                 with self._writing():
                     limits, totals = self._read()
-                    recorded = totals[reservation.day]
-                    totals[reservation.day] = recorded.adjust(actual, reservation.usage)
+                    current = totals.get(day, Usage())
+                    if enforce and limits.daily_tokens is not None and current.total >= limits.daily_tokens:
+                        raise DailyLimit("Se alcanzó el límite diario voluntario. Puedes cambiarlo en Consumo.")
+                    totals[day] = current.adjust(charge, Usage())
                     self._save(limits, totals)
-                    self.session = self.session.adjust(actual, reservation.usage)
+                    saved = True
+            except DailyLimit:
+                raise
+            except BudgetError:
+                pass
+            self.session = self.session.adjust(charge, Usage())
+            return Reservation(day, charge, saved, locked)
+        except Exception:
+            if locked:
+                self._inflight.unlock()
+            raise
+
+    def close(self, reservation: Reservation, actual: Usage | None, *, unreported: bool = True) -> None:
+        charge = reservation.usage
+        actual = replace(actual, retries=charge.retries) if actual is not None else (
+            replace(charge, unreported=int(unreported)))
+        self.session = self.session.adjust(actual, charge)
+        try:
+            if reservation.saved:
+                with self._writing():
+                    limits, totals = self._read()
+                    recorded = totals.get(reservation.day, charge)
+                    totals[reservation.day] = recorded.adjust(actual, charge)
+                    self._save(limits, totals)
         finally:
-            self._inflight.unlock()
+            if reservation.locked:
+                self._inflight.unlock()

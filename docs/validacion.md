@@ -1,8 +1,19 @@
 # Validación de TIKU
 
+## Recuperación de TukiTuki AI
+
+La auditoría local comparó el tutor de `2583c2c`, la integración de V3 en `5120e0a` y TukiTuki AI en `dc4ccfc`. Detectó tres regresiones: el límite diario heredado sumaba bytes del mensaje y salida máxima antes de cada petición, las consultas ambiguas podían perder la respuesta del modelo y los turnos complejos competían por un plazo total de 15 segundos. Se recuperó la entrega de respuestas del tutor anterior y se conservaron las herramientas, vistas previas, permisos y ventana flotante.
+
+- La migración conserva el uso acumulado, el estado de conexión habilitada y las preferencias locales de ejecución. El valor predeterminado antiguo de 50 000 tokens se interpreta como heredado. Se conservan otros topes diarios que figuren en la configuración. Las reservas estimadas se retiraron y el tope voluntario se comprueba contra el consumo registrado. Se conservan y distinguen las estimaciones históricas y las peticiones sin datos de uso.
+- Los saludos, las consultas directas y los comandos inequívocos se resuelven en TIKU. Las condiciones, explicaciones complejas y correcciones se derivan a DeepSeek. Solo se incorporan herramientas pertinentes a la solicitud. Las propuestas de acción validadas se presentan inmediatamente para aprobación. Las consultas de datos y las correcciones conservan los turnos de herramientas necesarios para elaborar una respuesta. Se detienen las herramientas repetidas con los mismos argumentos y se conserva la cancelación.
+- Se usa el mismo modelo `deepseek-flash`. Las consultas complejas de texto pueden usar su modo de razonamiento. Las interacciones con herramientas conservan el protocolo sin razonamiento de la integración anterior. El prefijo común se mantiene estable y el consumo muestra los tokens servidos por caché dentro de la entrada, sin volver a sumarlos. [Modo de razonamiento](https://api-docs.deepseek.com/guides/thinking_mode/) · [Caché de contexto](https://api-docs.deepseek.com/guides/kv_cache/)
+- El contexto activo incorpora los turnos recientes y recupera intercambios anteriores según la consulta. Las herramientas permiten ampliar el estado sin enviar siempre el código completo. El chat archivado se conserva para consulta local y Nueva inicia un contexto vacío. Consola, registros e historial se consultan por ámbito.
+
+Las pruebas de esta revisión usan transporte simulado y bloquean el transporte real de DeepSeek en pytest. Cubren migración, caché, seguimiento, mensajes de error, respuestas progresivas, propuestas, ejecución y permisos. La calidad de las respuestas y el consumo efectivo con el proveedor requieren una validación posterior autorizada.
+
 ## TukiTuki AI y ECALL
 
-La revisión parte de `5120e0a`, la integración del equipo de la V3 anterior. El contenido inicial de `main` coincidía con el de la rama de desarrollo. La suite nativa de partida aprobó 126 pruebas. La revisión con ECALL y TukiTuki AI aprobó 142 en Windows 11 x64, CPython 3.12 y Qt 6.12.1.
+Esta sección documenta la entrega inicial de ECALL y TukiTuki AI. La revisión partió de `5120e0a`, la integración del equipo de la V3 anterior. La suite nativa de partida aprobó 126 pruebas. La entrega inicial aprobó 142 en Windows 11 x64, CPython 3.12 y Qt 6.12.1.
 
 ### Contratos y permisos
 
