@@ -69,8 +69,6 @@ function Find-TikuPythonCandidates {
 }
 
 function Install-TikuLocalPython {
-    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility')
-    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Archive')
     $versionUv = '0.11.25'
     $versionPython = '3.12.13'
     $nombreZip = 'uv-x86_64-pc-windows-msvc.zip'
@@ -103,7 +101,8 @@ function Install-TikuLocalPython {
     $cache = Join-Path $buildTiku 'uv-cache'
     $objetivo = "cpython-$versionPython-windows-x86_64"
     try {
-        & $uvTiku.FullName --no-config --cache-dir $cache python install $objetivo --no-bin --no-registry | Out-Host
+        $opcionesUv = @('--no-config', '--cache-dir', $cache, 'python', 'install', $objetivo, '--no-bin', '--no-registry')
+        Invoke-TikuNative $uvTiku.FullName $opcionesUv
         if ($LASTEXITCODE -ne 0) { throw 'uv no pudo descargar o preparar Python.' }
         $ruta = & $uvTiku.FullName --no-config --cache-dir $cache python find --managed-python --system --no-python-downloads $objetivo
         if ($LASTEXITCODE -ne 0 -or -not (Test-TikuPythonInfo (Get-TikuPythonInfo $ruta))) {
@@ -115,9 +114,17 @@ function Install-TikuLocalPython {
     }
 }
 
+function Invoke-TikuNative([string] $Ejecutable, [string[]] $Argumentos) {
+    if ($interactivo) {
+        $ErrorActionPreference = 'Continue'
+        & $Ejecutable @Argumentos 2>&1 | ForEach-Object { Write-Host $_ }
+    } else {
+        & $Ejecutable @Argumentos
+    }
+}
+
 function Invoke-TikuPython {
-    param([Parameter(ValueFromRemainingArguments)] [string[]] $Argumentos)
-    & $pythonTiku @Argumentos
+    Invoke-TikuNative $pythonTiku $args
     if ($LASTEXITCODE -ne 0) { throw "Python finalizo con codigo $LASTEXITCODE." }
 }
 
@@ -237,7 +244,8 @@ try {
         Show-TikuStage 4 'Instalando dependencias' 'Comprueba la conexion a PyPI y el espacio disponible. Puedes reintentar.'
         & $pythonTiku -I -m pip --version 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { Invoke-TikuPython -I -m ensurepip }
-        $pipTiku = @('-I', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--no-input')
+        $pipTiku = @('-I', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--no-input',
+            '--cache-dir', (Join-Path $buildTiku 'pip-cache'))
         Invoke-TikuPython @pipTiku install -r requirements.txt
         $sondaPaquetes = 'import PyInstaller, pytest; from PySide6 import QtWidgets, QtSvg, QtMultimedia, QtNetwork'
         & $pythonTiku -I -c $sondaPaquetes
