@@ -1,65 +1,58 @@
 # Scripts de TIKU en Windows
 
-`tiku.ps1` prepara el entorno, inicia el simulador, ejecuta las pruebas y empaqueta el EXE. Ejecuta los comandos desde la carpeta extraída que contiene `scripts`, `pyproject.toml` y `requirements.txt`. Para usar un EXE ya compilado, abre `TIKU.exe` con doble clic. El paquete incluye Python, Qt y sus complementos.
+Para instalar TIKU desde una copia nueva, da doble clic en [INSTALAR_TIKU.bat](../INSTALAR_TIKU.bat). La ventana te ofrece abrir el resultado, que queda en **dist\TIKU.exe**. El simulador se ejecuta con ese archivo por sí solo en un equipo Windows x64 compatible.
 
-## Requisitos
+## Requisitos y herramientas
 
-Windows 10 x64 desde la versión 1809 o Windows 11 x64, Windows PowerShell 5.1, conexión a Internet para descargar las dependencias y espacio libre para el entorno y la compilación. [Plataformas de Qt 6.12 en Windows](https://doc.qt.io/qt-6/windows.html)
+Windows 10 x64 desde 1809 o Windows 11 x64, Windows PowerShell 5.1, 2 GB libres y una carpeta con permisos de escritura. La preparación inicial necesita acceso a GitHub y PyPI. [Plataformas de Qt 6.12 en Windows](https://doc.qt.io/qt-6.12/windows.html)
 
-El rango `>=3.12,<3.13` está en `pyproject.toml`. El script comprueba que el intérprete sea CPython para Windows x64 y lo busca mediante el lanzador `py` y el `PATH`. `requirements.txt` fija PySide6 Essentials y Addons 6.12.1, que incluyen Qt y requieren Shiboken6 6.12.1, PyInstaller 6.22.3 y pytest 9.2.0.
+| Archivo | Responsabilidad |
+| --- | --- |
+| [tiku.ps1](tiku.ps1) | Centraliza la detección de CPython, preparación de dependencias, ejecución, pruebas y generación del EXE. El BAT llama a la acción *preparar*. |
+| [verificar_exe.py](verificar_exe.py) | Comprueba la cabecera PE x64, el archivo de PyInstaller y los recursos esenciales antes de publicar el EXE local en *dist*. |
+| [perfil_qt.py](perfil_qt.py) | Obtiene perfiles de rendimiento de Qt con datos aislados y un transporte simulado. Es una herramienta de desarrollo. |
 
-## Instalar, ejecutar, probar y compilar
+El rango de [pyproject.toml](../pyproject.toml) es CPython **3.12 x64** (>=3.12,<3.13). El script comprueba el entorno local, el lanzador *py*, el PATH y el registro PythonCore. Si falta un intérprete compatible, *preparar* pide autorización y descarga **uv 0.11.25** desde su distribución oficial, verifica el SHA-256 del ZIP y prepara **CPython 3.12.13** en *build\python*. La descarga de Python la gestiona uv con Python Build Standalone. Es una instalación en la carpeta del proyecto, sin registro global ni cambios en el PATH. [Publicación de uv](https://github.com/astral-sh/uv/releases/tag/0.11.25) · [Distribuciones de Python en uv](https://docs.astral.sh/uv/concepts/python-versions/#managed-python-distributions)
 
-Descarga y extrae el ZIP de la rama que vas a usar. Abre Windows PowerShell en la carpeta extraída. Ejecuta los comandos en orden.
+[requirements.txt](../requirements.txt) fija PySide6 Essentials y Addons **6.12.1**, cuya resolución incluye Shiboken6 **6.12.1**, pytest **9.2.0**, PyInstaller **6.22.3** y sus hooks **2026.11**. El script crea o reutiliza *.venv*, instala los requisitos con pip, importa los módulos de Qt y verifica dependencias con *pip check*. PyInstaller empaqueta Qt, sus complementos y los recursos de *public*. La verificación se hace sobre *build\entrega\TIKU.exe* y después se publica el EXE en *dist*.
+
+## Comandos para desarrollo
+
+Ejecuta desde la raíz de la copia del repositorio. Cada llamada aplica la política de ejecución a ese proceso de PowerShell.
 
 ~~~powershell
-Test-Path .\scripts\tiku.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion ejecutar
+$env:QT_QPA_PLATFORM = 'windows'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion probar
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion compilar
-Get-Item .\dist\TIKU.exe
 ~~~
 
-`Test-Path` debe devolver `True`. `instalar` crea o reutiliza `.venv`, instala los paquetes de PyPI y ejecuta `pip check`. Cierra la ventana abierta por `ejecutar` para volver a la terminal. `probar` inicia pytest. `compilar` empaqueta los recursos y los complementos de Qt en `dist\TIKU.exe`. `ExecutionPolicy Bypass` se aplica al proceso que ejecuta el script.
+Cierra la aplicación iniciada por *ejecutar* para recuperar la terminal. La acción *probar* corre la suite existente. [tests/conftest.py](../tests/conftest.py) impide que el cliente contacte a DeepSeek durante las pruebas. El complemento Qt es *offscreen* por defecto en la suite. La variable del ejemplo selecciona el complemento nativo.
 
-Para que la suite use el complemento de Windows en tu terminal, establece `$env:QT_QPA_PLATFORM = 'windows'` antes de `probar`.
+Para autorizar la descarga de Python desde la terminal, usa *-Accion instalar -InstalarPython*. Para indicar un CPython 3.12 x64 existente, usa *-Python 'C:\ruta\python.exe'*. Con *-Entorno .\venv* puedes usar otra carpeta de entorno en todas las acciones. Conserva *build\python* mientras uses un entorno creado con el intérprete descargado.
 
-## Obtener el intérprete
+## Recuperación
 
-- Con `uv` disponible en el `PATH`, omite el comando `instalar` anterior y ejecuta el de abajo con `-InstalarPython`. Si no encuentra un CPython compatible, descarga uno a `build\python`, sin registrarlo en Windows ni añadirlo al `PATH`. Esta ruta se verificó con uv 0.11.25 y CPython 3.12.13 x64. Conserva `build\python` mientras uses el entorno virtual creado a partir de esa instalación. [Instalación de uv](https://docs.astral.sh/uv/getting-started/installation/)
-- Para la instalación manual, descarga **Windows installer (64-bit)** de CPython 3.12.10. Conserva `pip` y activa el lanzador `py` o la opción de añadir Python al `PATH`. Abre de nuevo PowerShell y ejecuta `instalar`. [Instalador oficial de CPython 3.12.10](https://www.python.org/downloads/release/python-31210/#files)
-
-~~~powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar -InstalarPython
-~~~
-
-Si PowerShell no detecta un CPython 3.12 x64 que ya tienes, escribe la ruta completa de su `python.exe` cuando el comando te la pida.
-
-~~~powershell
-$pythonTiku = Read-Host 'Ruta del python.exe de CPython 3.12 x64'
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tiku.ps1 -Accion instalar -Python $pythonTiku
-~~~
-
-## Problemas frecuentes
-
-| Mensaje o síntoma | Qué revisar |
+| Síntoma | Qué hacer |
 | --- | --- |
-| El script no aparece | Vuelve a la carpeta que contiene `requirements.txt`. Usa **Extraer todo** si sigues dentro del ZIP. |
-| Python no encontrado o incompatible | Instala CPython 3.12 x64 con una de las opciones anteriores. |
-| Entorno incompatible | Añade `-Entorno .\venv` a `instalar` y repite el parámetro en las demás acciones para usar el entorno nuevo. |
-| Error de pip | Revisa que la red permita acceder a PyPI y que el intérprete sea x64. Repite `instalar`. |
-| Error de empaquetado | Cierra la instancia anterior de TIKU, comprueba que la carpeta se puede escribir y vuelve a ejecutar `compilar`. |
+| Falta Python compatible | Vuelve a abrir el BAT y autoriza la descarga con **S**. |
+| Falló una descarga | Comprueba el acceso a GitHub o PyPI según la etapa, el espacio libre y reintenta. |
+| Windows indica que la ruta es demasiado larga | Clona de nuevo o vuelve a extraer el ZIP en una carpeta corta de tu perfil, por ejemplo en *%USERPROFILE%\TIKU*. Después abre el BAT en esa copia. |
+| El entorno local se dañó | Vuelve a abrir el BAT. Si *.venv* es incompatible, el flujo automático conserva el anterior como *.venv-anterior-…* y crea uno nuevo. Si falla la importación de un paquete, intenta reinstalar los requisitos. |
+| Falta un recurso | Confirma que la copia incluye *app*, *public*, *scripts*, *pyproject.toml* y *requirements.txt*. Si abriste un ZIP, extrae todos sus archivos. |
+| El EXE está bloqueado | Cierra TIKU, comprueba los permisos de la carpeta y vuelve al BAT. |
+| El instalador muestra un error | Usa el nombre de la etapa y el registro *build\instalacion.log* para ubicar la operación que falló. |
 
-La [guía ilustrada](../docs/Guia_de_Uso_TIKU.pdf) incluye una prueba de arranque y el primer ejercicio.
+Los programas y los datos de TukiTuki AI se guardan en el perfil del usuario de Windows. Repetir la instalación recompila los archivos de la copia que contiene el BAT.
 
-## Perfil de la interfaz en Windows
+## Perfil de la interfaz
 
-`perfil_qt.py` compara dos extracciones con el mismo CPython y Qt. Ejecuta el script desde la raíz de cada fuente, cambia el nombre de salida para cada ensayo y deja terminar una medición antes de iniciar otra. El script usa un perfil de programas temporal propio y un transporte simulado para DeepSeek.
+Desde la raíz de cada versión, selecciona un nombre de muestra y un archivo de salida. El script separa los datos de prueba de los programas personales y utiliza respuestas simuladas.
 
 ~~~powershell
 $env:QT_QPA_PLATFORM = 'windows'
 .\.venv\Scripts\python.exe .\scripts\perfil_qt.py v3 .\build\perfil-v3.json
 ~~~
 
-El archivo JSON incluye tiempo de ejecución, CPU, memoria residente y pintados de Qt. El archivo de texto contiguo contiene el perfil de la ejecución de 10 000 instrucciones. [Resultados y metodología](../docs/validacion.md)
+La salida JSON registra tiempos, CPU, memoria residente y pintados de Qt. El texto contiguo contiene el perfil de una ejecución de 10 000 instrucciones. [Mediciones históricas y metodología](../docs/validacion.md)
