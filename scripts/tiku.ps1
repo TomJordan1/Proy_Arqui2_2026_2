@@ -69,6 +69,8 @@ function Find-TikuPythonCandidates {
 }
 
 function Install-TikuLocalPython {
+    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility')
+    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Archive')
     $versionUv = '0.11.25'
     $versionPython = '3.12.13'
     $nombreZip = 'uv-x86_64-pc-windows-msvc.zip'
@@ -142,7 +144,7 @@ function Build-TikuExecutable {
     Show-TikuStage 7 'Verificando la instalacion' 'Cierra cualquier TIKU abierto desde dist y vuelve a ejecutar el instalador.'
     Invoke-TikuPython -I (Join-Path $PSScriptRoot 'verificar_exe.py') $candidato | Out-Host
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
-    if ([IO.File]::Exists($destino)) { [IO.File]::Replace($candidato, $destino, $null) }
+    if ([IO.File]::Exists($destino)) { [IO.File]::Replace($candidato, $destino, [NullString]::Value) }
     else { [IO.File]::Move($candidato, $destino) }
     return Get-Item -LiteralPath $destino
 }
