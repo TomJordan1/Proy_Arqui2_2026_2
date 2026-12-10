@@ -161,7 +161,7 @@ def test_streaming_markdown_preserves_history_and_only_copies_code(desk, monkeyp
 def test_tutor_html_rendering_activity_and_exercise_card(desk):
     window, client = desk
     dock, tutor = window.builder_dock, window.tutor
-    assert "Tutor TIKU listo" in dock.panel.history.placeholderText()
+    assert "TukiTuki AI listo" in dock.panel.history.placeholderText()
 
     # size_button on asm_tab expands assembly listing without switching to Tutor
     click(dock.size_button)
@@ -225,7 +225,7 @@ def test_explain_step_uses_auto_tool_choice_and_continuation_omits_repeated_head
     )
     client.respond(answer(long_reply))
     plain = dock.panel.history.toPlainText()
-    assert plain.count("DeepSeek") == 1
+    assert plain.count("TukiTuki AI") == 1
     assert "Primer bloque" in plain and "Tercer bloque" in plain
     click(dock.panel.new_chat)
     assert not dock.panel.history.toPlainText()

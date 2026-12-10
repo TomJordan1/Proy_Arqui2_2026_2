@@ -5,19 +5,21 @@ from html import escape
 from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
+    QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from app.backend.assistant.actions import InteractionMode
 from app.backend.assistant.budget import LIMIT_RANGES, TutorLimits, Usage
 from app.backend.assistant.controller import AssistantController
-from app.backend.assistant.tools import DETAIL, PROPOSE, VALIDATE
+from app.backend.assistant.tools import ACTION, DETAIL, PROPOSE, SOURCE, VALIDATE
 from app.backend.contracts import (
     Diagnostic, Family, InstructionSpec, Mnemonic, ProposalPreview, TutorMessage, TutorStatus,
 )
 from app.frontend.editor.listing import AssemblyView
+from app.frontend.editor.console import ConsolePanel
 from app.frontend.editor.tutor_history import TutorHistory
-from app.frontend.styles.theme import FAMILY_COLORS, refresh_style
+from app.frontend.styles.theme import FAMILY_COLORS, refresh_style, style_combo_popup
 from app.paths import resource_path
 
 _DEFAULT_PROPOSAL = ("Sustituye el borrador por un programa que cargue 7 en x2 y 5 en x3 "
@@ -26,6 +28,8 @@ _TOOL_LABELS = {
     DETAIL: "Leyendo estado del procesador...",
     VALIDATE: "Validando fichas RV32I...",
     PROPOSE: "Generando vista previa...",
+    SOURCE: "Validando código ensamblador...",
+    ACTION: "Preparando una acción...",
 }
 _ASM_NORMAL_H = 118
 _ASM_EXPANDED_H = 260
@@ -129,6 +133,26 @@ class TutorPanel(QFrame):
         layout.setContentsMargins(8, 6, 8, 7)
         layout.setSpacing(5)
 
+        brand = QHBoxLayout()
+        self.avatar = QIcon(str(resource_path("public/icons/tukituki.svg")))
+        avatar = QLabel()
+        avatar.setPixmap(self.avatar.pixmap(25, 25))
+        brand.addWidget(avatar)
+        name = QLabel("TukiTuki AI", objectName="tukitukiName")
+        brand.addWidget(name)
+        provider = QLabel("DeepSeek", objectName="tukitukiProvider")
+        provider.setToolTip("Proveedor del modelo de lenguaje para consultas conectadas")
+        brand.addWidget(provider)
+        brand.addStretch(1)
+        self.mode = QComboBox(objectName="tukitukiMode")
+        self.mode.setAccessibleName("Modo de interacción de TukiTuki AI")
+        self.mode.addItems([mode.value for mode in InteractionMode])
+        self.mode.setCurrentText(tutor.mode.value)
+        style_combo_popup(self.mode)
+        self.mode.currentTextChanged.connect(lambda text: tutor.set_mode(InteractionMode(text)))
+        brand.addWidget(self.mode)
+        layout.addLayout(brand)
+
         top = QHBoxLayout()
         top.setSpacing(5)
         self.notice = QLabel(objectName="tutorNoticePill")
@@ -136,13 +160,17 @@ class TutorPanel(QFrame):
         self.notice.setWordWrap(True)
         top.addWidget(self.notice, 1)
         self.new_chat = _button("Nueva", "newTutorConversation", "Iniciar otra conversación y limpiar el contexto activo")
-        self.new_chat.setAccessibleName("Nueva conversación del Tutor IA")
+        self.new_chat.setAccessibleName("Nueva conversación de TukiTuki AI")
         self.new_chat.clicked.connect(tutor.new_conversation)
         top.addWidget(self.new_chat)
         self.usage_button = _button("Consumo", "tutorUsage")
-        self.usage_button.setAccessibleName("Consumo y límites del Tutor IA")
+        self.usage_button.setAccessibleName("Consumo y límites de TukiTuki AI")
         self.usage_button.clicked.connect(self._show_usage)
         top.addWidget(self.usage_button)
+        self.history_button = _button("Historial", "fullTutorHistory", "Ver la conversación local completa")
+        self.history_button.clicked.connect(self._show_history)
+        self.history_button.hide()
+        top.addWidget(self.history_button)
         self.cancel = _button("Cancelar", "cancelTutor", "Cancelar la solicitud en curso")
         self.cancel.clicked.connect(self._cancel_request)
         top.addWidget(self.cancel)
@@ -167,13 +195,30 @@ class TutorPanel(QFrame):
 
         self.history = TutorHistory()
         layout.addWidget(self.history, 1)
-        self.copy_code = _button("Copiar código", "copyTutorCode", "Copiar el último bloque de código de DeepSeek")
+        self.copy_code = _button("Copiar código", "copyTutorCode", "Copiar el último bloque de código de TukiTuki AI")
         self.copy_code.clicked.connect(self.history.copy_code)
         self.copy_code.hide()
         layout.addWidget(self.copy_code, alignment=Qt.AlignmentFlag.AlignRight)
         self.proposal = self._proposal()
         self.proposal.hide()
         layout.addWidget(self.proposal)
+
+        self.pending = QFrame(objectName="proposalPreview")
+        confirmation = QVBoxLayout(self.pending)
+        confirmation.setContentsMargins(7, 5, 7, 5)
+        self.pending_label = QLabel(wordWrap=True)
+        self.pending_label.setTextFormat(Qt.TextFormat.PlainText)
+        confirmation.addWidget(self.pending_label)
+        review = QHBoxLayout()
+        deny = _button("Descartar", "dismissTikuAction")
+        deny.clicked.connect(tutor.dismiss_action)
+        self.accept_action = _button("Ejecutar acción", "confirmTikuAction")
+        self.accept_action.clicked.connect(tutor.confirm_action)
+        review.addStretch()
+        review.addWidget(deny)
+        review.addWidget(self.accept_action)
+        confirmation.addLayout(review)
+        layout.addWidget(self.pending)
 
         self.quick = QWidget()
         self.quick.setStyleSheet("background: transparent;")
@@ -188,14 +233,17 @@ class TutorPanel(QFrame):
         self.new_exercise.clicked.connect(self._new_exercise)
         for button in (self.explain, self.propose, self.new_exercise):
             actions.addWidget(button)
+        self.next_demo = _button("Siguiente", "nextTikuDemo", "Avanzar en la demostración guiada")
+        self.next_demo.clicked.connect(tutor.next_demo)
+        actions.addWidget(self.next_demo)
         actions.addStretch()
         layout.addWidget(self.quick)
 
         form = QHBoxLayout()
         form.setSpacing(5)
         self.prompt = QLineEdit(objectName="tutorPrompt")
-        self.prompt.setAccessibleName("Consulta a Tutor TIKU")
-        self.prompt.setPlaceholderText("Pregunta sobre RV32I o describe un programa…")
+        self.prompt.setAccessibleName("Consulta o comando para TukiTuki AI")
+        self.prompt.setPlaceholderText("Pregunta sobre RV32I o escribe «Dale play»…")
         self.prompt.setMaxLength(800)
         self.prompt.returnPressed.connect(self._send)
         form.addWidget(self.prompt, 1)
@@ -212,11 +260,13 @@ class TutorPanel(QFrame):
         tutor.response_partial.connect(self.history.set_progress)
         tutor.conversation_reset.connect(self._reset_history)
         tutor.usage_changed.connect(self._render_usage)
+        tutor.interaction_changed.connect(self._render_interaction)
         for message in tutor.transcript:
             self._append(message)
         tutor.tool_used.connect(self._on_tool_used)
 
         self._render_exercise()
+        self._render_interaction()
         self._render_usage()
 
     def _settings(self) -> QFrame:
@@ -227,7 +277,7 @@ class TutorPanel(QFrame):
         row = QHBoxLayout()
         row.setSpacing(5)
         self.key_input = QLineEdit(objectName="deepseekKey")
-        self.key_input.setAccessibleName("Clave de acceso del Tutor TIKU")
+        self.key_input.setAccessibleName("Clave de DeepSeek para TukiTuki AI")
         self.key_input.setPlaceholderText("Pega tu clave de acceso")
         self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_input.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
@@ -395,16 +445,32 @@ class TutorPanel(QFrame):
     def _append(self, message: TutorMessage) -> None:
         self.history.add_message(message)
         self.copy_code.setVisible(bool(self.history.latest_code) and not self.tutor.busy)
+        if self.history_button.isHidden() and self.tutor.has_older_messages:
+            self.history_button.show()
 
     def _reset_history(self) -> None:
         self.history.reset()
+        self.history_button.hide()
         self.copy_code.hide()
+
+    def _show_history(self) -> None:
+        dialog = QDialog(self.window())
+        dialog.setWindowTitle("Conversación local de TukiTuki AI")
+        dialog.resize(700, 480)
+        column = QVBoxLayout(dialog)
+        content = QPlainTextEdit(readOnly=True)
+        content.setAccessibleName("Conversación local completa")
+        content.setPlainText("\n\n".join(f"{m.source}\n{m.text}" for m in self.tutor.full_transcript))
+        column.addWidget(content)
+        dialog.exec()
+        dialog.deleteLater()
 
     @staticmethod
     def _usage_line(label: str, usage: Usage) -> str:
-        return (f"{label} · {usage.total:,} tokens, {usage.requests} solicitudes\n"
+        requests = "solicitud" if usage.requests == 1 else "solicitudes"
+        return (f"{label} · {usage.total:,} tokens, {usage.requests} {requests}\n"
                 f"Entrada {usage.prompt:,} · salida {usage.output:,} · razonamiento incluido {usage.reasoning:,}\n"
-                f"Solicitudes con uso estimado {usage.estimated}")
+                f"Herramientas {usage.tools} · reintentos {usage.retries} · con uso estimado {usage.estimated}")
 
     def _render_usage(self) -> None:
         today = self.tutor.daily_usage
@@ -414,7 +480,7 @@ class TutorPanel(QFrame):
     def _show_usage(self) -> None:
         self.tutor.refresh_usage()
         dialog = QDialog(self.window())
-        dialog.setWindowTitle("Consumo y límites del Tutor IA")
+        dialog.setWindowTitle("Consumo y límites de TukiTuki AI")
         dialog.setMinimumWidth(440)
         column = QVBoxLayout(dialog)
         session = QLabel()
@@ -442,6 +508,10 @@ class TutorPanel(QFrame):
             "input_tokens": "Entrada por solicitud", "output_tokens": "Salida por respuesta",
             "model_calls": "Llamadas por interacción", "retries": "Reintentos recuperables",
             "daily_tokens": "Presupuesto diario",
+            "tool_calls": "Herramientas por interacción",
+            "automatic_steps": "Instrucciones por ejecución local",
+            "automatic_seconds": "Segundos por ejecución local",
+            "result_chars": "Caracteres por resultado de herramienta",
         }
         for name, bounds in LIMIT_RANGES.items():
             control = QSpinBox()
@@ -488,7 +558,8 @@ class TutorPanel(QFrame):
 
     def _update_activity_text(self) -> None:
         dots = "." * (self._pulse_step + 1)
-        base = self._tool_text or "Consultando Tutor TIKU"
+        base = self.tutor.local_activity if not self.tutor.busy and self.tutor.local_activity else (
+            self._tool_text or "Consultando DeepSeek")
         self.activity_label.setText(f"{base.rstrip('.')} {dots}")
 
     def _render_exercise(self) -> None:
@@ -548,9 +619,11 @@ class TutorPanel(QFrame):
             self.notice.setProperty("tone", tone)
             refresh_style(self.notice)
 
-        self.cancel.setVisible(busy)
-        self.activity_bar.setVisible(busy)
-        if busy:
+        activity = busy or bool(self.tutor.local_activity)
+        self.cancel.setVisible(self.tutor.cancellable)
+        self.activity_bar.setVisible(activity)
+        if activity:
+            self._update_activity_text()
             if not self._pulse_timer.isActive():
                 self._pulse_step = 0
                 self._update_activity_text()
@@ -561,8 +634,9 @@ class TutorPanel(QFrame):
 
         for button in (self.send, self.save_key, self.key_input):
             button.setEnabled(not busy)
-        for button in (self.explain, self.propose, self.new_exercise):
+        for button in (self.explain, self.new_exercise):
             button.setEnabled(not busy and connected)
+        self.propose.setEnabled(not busy and connected and self.tutor.mode != InteractionMode.CONSULT)
         self.balance.setEnabled(self.tutor.has_key and not busy and connected)
         self.remove_key.setEnabled(not busy and (self.tutor.has_key or status == TutorStatus.ERROR))
         self.hint.setEnabled(not busy and connected and self.tutor.exercise is not None and self.tutor.hint_level < 3)
@@ -571,6 +645,23 @@ class TutorPanel(QFrame):
         self.copy_code.setVisible(bool(self.history.latest_code) and not busy)
         self._update_preview_access()
 
+    def _render_interaction(self) -> None:
+        if self.mode.currentText() != self.tutor.mode.value:
+            self.mode.setCurrentText(self.tutor.mode.value)
+        self.next_demo.setVisible(self.tutor.demo_pending)
+        pending = self.tutor.pending_action
+        self.pending.setVisible(pending is not None)
+        if pending is not None:
+            self.pending_label.setText(pending[0].label)
+            self.wants_expand.emit()
+        placeholders = {
+            InteractionMode.CONSULT: "Pregunta por el PC, una instrucción o un concepto…",
+            InteractionMode.INTERACTIVE: "Pregunta sobre RV32I o escribe «Dale play»…",
+            InteractionMode.DEMO: "Prueba «Enséñame cómo funciona un bucle»…",
+        }
+        self.prompt.setPlaceholderText(placeholders[self.tutor.mode])
+        self._render_status()
+
     def _render_preview(self, preview: ProposalPreview | None) -> None:
         self.preview_rows.clear()
         if preview is not None:
@@ -578,7 +669,8 @@ class TutorPanel(QFrame):
             self.close_settings()
             self.wants_expand.emit()
             action = "Añadir" if preview.mode == "append" else "Sustituir el borrador"
-            self.proposal_title.setText(f"{action}: {len(preview.tiles)} fichas validadas")
+            data_note = f" · {len(preview.data)} B iniciales" if preview.data is not None else ""
+            self.proposal_title.setText(f"{action} · {len(preview.tiles)} fichas{data_note}")
             self.preview_rows.set_preview(preview)
         self._update_preview_access()
 
@@ -604,10 +696,15 @@ class BottomDockWidget(QFrame):
         tutor: AssistantController,
         catalogue: tuple[InstructionSpec, ...] = (),
         sound: Callable[[str], None] | None = None,
+        *,
+        console: ConsolePanel | None = None,
     ):
         super().__init__(objectName="builderDock")
         self.tutor = tutor
         self.listing = listing
+        self.console = console
+        self._floating_tutor = False
+        self._floating_console = False
         self._sound = sound or (lambda _name: None)
         self._asm_expanded = False
         self._tutor_expanded = False
@@ -624,20 +721,24 @@ class BottomDockWidget(QFrame):
         row.setContentsMargins(6, 4, 6, 4)
         row.setSpacing(5)
         self.asm_tab = _button("Ensamblador RV32I", "assemblyTab")
-        self.tutor_tab = _button("Tutor TIKU", "tutorTab")
+        self.tutor_tab = _button("TukiTuki AI", "tutorTab")
+        self.tutor_tab.setIcon(QIcon(str(resource_path("public/icons/tukituki.svg"))))
+        self.console_tab = _button("Consola", "consoleTab")
         group = QButtonGroup(self)
-        for button in (self.asm_tab, self.tutor_tab):
+        tabs = (self.asm_tab, self.tutor_tab, self.console_tab) if console is not None else (self.asm_tab, self.tutor_tab)
+        for button in tabs:
             button.setCheckable(True)
             group.addButton(button)
             row.addWidget(button)
         self.asm_tab.setChecked(True)
         self.asm_tab.clicked.connect(lambda: self.show_assembly(play_sound=True))
         self.tutor_tab.clicked.connect(lambda: self.show_tutor(play_sound=True))
+        self.console_tab.clicked.connect(self.show_console)
         self.badge = QLabel(objectName="tutorBadge")
         self.badge.setTextFormat(Qt.TextFormat.PlainText)
         row.addWidget(self.badge)
         row.addStretch()
-        self.key_button = _button("Clave", "configureDeepSeek", "Configurar la clave de acceso del Tutor TIKU")
+        self.key_button = _button("Clave", "configureDeepSeek", "Configurar DeepSeek para TukiTuki AI")
         self.key_button.setIcon(QIcon(str(resource_path("public/icons/lock.svg"))))
         self.key_button.setIconSize(QSize(13, 13))
         self.key_button.clicked.connect(self._configure)
@@ -658,6 +759,8 @@ class BottomDockWidget(QFrame):
         self.panel.wants_expand.connect(lambda: self.show_tutor(expand=True, animate=False))
         self.stack.addWidget(listing)
         self.stack.addWidget(self.panel)
+        if console is not None:
+            self.stack.addWidget(console)
         layout.addWidget(self.stack)
         tutor.status_changed.connect(self._status)
         tutor.proposal_ready.connect(self._update_tutor_tab_label)
@@ -693,6 +796,9 @@ class BottomDockWidget(QFrame):
 
     def show_tutor(self, checked: bool = False, *, expand: bool | None = None,
                    play_sound: bool = False, animate: bool = True) -> None:
+        if self._floating_tutor:
+            self.panel.set_expanded(True)
+            return
         previous = self.stack.currentWidget()
         if play_sound and previous is not self.panel:
             self._sound("uiClick")
@@ -709,10 +815,44 @@ class BottomDockWidget(QFrame):
         if previous is not self.panel:
             self.tutor_opened.emit()
 
+    def show_console(self) -> None:
+        if self.console is None or self._floating_console:
+            return
+        self.panel.close_settings()
+        self.stack.setCurrentWidget(self.console)
+        self.console_tab.setChecked(True)
+        self.key_button.hide()
+        self.size_button.setText("Contraer")
+        self.size_button.setIcon(self._restore_icon)
+        self._animate_height(225, animate=False)
+
+    def detach_panel(self, which: str) -> QWidget:
+        if which == "tutor":
+            widget = self.panel
+            self._floating_tutor = True
+            self.panel.set_expanded(True)
+        else:
+            widget = self.console
+            self._floating_console = True
+        self.stack.removeWidget(widget)
+        return widget
+
+    def restore_panel(self, which: str, widget: QWidget) -> None:
+        self.stack.addWidget(widget)
+        if which == "tutor":
+            self._floating_tutor = False
+            self.show_tutor(expand=True, animate=False)
+        else:
+            self._floating_console = False
+            if self.stack.currentWidget() is self.listing:
+                self.show_console()
+
     def _toggle_size(self) -> None:
         self._sound("uiClick")
         if self.stack.currentWidget() is self.panel:
             self.show_tutor(expand=not self._tutor_expanded)
+        elif self.console is not None and self.stack.currentWidget() is self.console:
+            self.show_assembly()
         else:
             self.show_assembly(expand=not self._asm_expanded)
 
@@ -721,7 +861,7 @@ class BottomDockWidget(QFrame):
         self.panel.toggle_settings()
 
     def _update_tutor_tab_label(self, preview: ProposalPreview | None) -> None:
-        self.tutor_tab.setText("Tutor TIKU (Propuesta)" if preview is not None else "Tutor TIKU")
+        self.tutor_tab.setText("TukiTuki AI (Propuesta)" if preview is not None else "TukiTuki AI")
 
     def set_diagnostic(self, diagnostic: Diagnostic | None) -> None:
         self.asm_tab.setText("Ensamblador RV32I !" if diagnostic and diagnostic.code != "E_EMPTY" else "Ensamblador RV32I")
@@ -733,6 +873,6 @@ class BottomDockWidget(QFrame):
         label = state.value if active else "Desactivado"
         self.badge.setText(label)
         self.badge.setToolTip(self.tutor.notice)
-        self.badge.setAccessibleName(f"Tutor TIKU. {label}")
+        self.badge.setAccessibleName(f"TukiTuki AI. {label}")
         self.badge.setProperty("state", state.name if active else "DISABLED")
         refresh_style(self.badge)

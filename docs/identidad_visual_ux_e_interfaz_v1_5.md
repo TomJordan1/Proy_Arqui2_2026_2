@@ -1,5 +1,7 @@
 # TIKU — Identidad Visual, Experiencia de Usuario y Organización de la Interfaz
 
+> La vista normal de V3 conserva las tres áreas del prototipo. La consola y TukiTuki AI comparten la franja inferior del constructor y se pueden abrir como ventanas flotantes en pantalla completa. [Vista y controles de V3](Guia_de_Uso_TIKU.pdf)
+
 **Producto:** **TIKU** (*Tiny Instructions, Knowledge Unlocked*) — Simulador Educativo de Procesador RISC-V (RV32I)  
 **Institución:** Universidad Nacional de Ingeniería (UNI) · FIIS · Arquitectura del Computador II · Grupo 1  
 **Versión:** 1.5 (Sincronizada con **Prototipo v7 — Fuente de Verdad**: diagrama RV32I planar sin cruces con zoom/arrastre y pantalla completa, inspector emergente de bloques y señales LED, tarjeta guía paso a paso arrastrable sin emojis, audio procedimental de paquetes vivos, panel de registros ampliable y física de caída + inercia elástica)

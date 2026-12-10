@@ -48,8 +48,8 @@ def test_word_and_decode(instruction, word):
 
 
 @pytest.mark.parametrize("source,code,line", [
-    ("# comentario\n\nmv x1, x2", "E_MNEMONIC", 3),
-    (".text\naddi x1, x0, 1", "E_MNEMONIC", 1),
+    ("# comentario\n\nmul x1, x2, x3", "E_MNEMONIC", 3),
+    (".org 4\naddi x1, x0, 1", "E_MNEMONIC", 1),
     ("addi x32, x0, 1", "E_OPERAND", 1),
     ("add x1,, x2, x3", "E_OPERAND", 1),
     ("lw x1, 4, x0", "E_OPERAND", 1),

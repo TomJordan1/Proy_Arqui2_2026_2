@@ -17,6 +17,7 @@ from app.backend.contracts import (
 from app.backend.session.session_manager import SessionManager
 from app.frontend.audio.engine import ProceduralAudioEngine
 from app.frontend.datapath.view import DatapathView
+from app.frontend.editor.console import ConsolePanel
 from app.frontend.editor.interaction import (
     HoldButton, ParticleOverlay, TileDragController, WorkspaceCleanController, animate_tile_land,
 )
@@ -25,6 +26,7 @@ from app.frontend.editor.tiles import TileTrack, Toolbox
 from app.frontend.editor.tutor_panel import BottomDockWidget
 from app.frontend.inspector.state_panel import StatePanel
 from app.frontend.overlays.cards import BlockInspectorPopover, FloatingStepGuideCard, Toast
+from app.frontend.overlays.floating import FloatingPanel
 from app.frontend.styles.theme import refresh_style, style_combo_popup
 from app.paths import resource_path
 
@@ -146,6 +148,8 @@ class MainWindow(QMainWindow):
         self._expanded_diagram = False
         self._was_maximized = False
         self._step_mode = False
+        self._follow_guide = False
+        self._guide_rendered = None
         self._last_state = None
         self._last_visual = None
         self._last_error = None
@@ -156,6 +160,7 @@ class MainWindow(QMainWindow):
         self._last_pc_text = ""
         self._last_history_text = ""
         self._last_phase = -2
+        self._last_controls = None
         self._replay_index = 0
         self.replay_timer = QTimer(self)
         self.replay_timer.timeout.connect(self._replay_next)
@@ -187,12 +192,13 @@ class MainWindow(QMainWindow):
         shell.addWidget(self.workspace, 1)
         self.dock = self._create_dock()
         shell.addWidget(self.dock)
+        self._floating: dict[str, FloatingPanel] = {}
 
         self.guide = FloatingStepGuideCard(self.root)
         self.guide.step_requested.connect(self._step)
         self.guide.back_requested.connect(self._guide_back)
         self.guide.phase_requested.connect(self._manual_phase)
-        self.guide.dismissed.connect(self._hide_guide)
+        self.guide.dismissed.connect(self._dismiss_guide)
         self.builder_dock.tutor_opened.connect(self._hide_guide)
         self.tutor.response_ready.connect(lambda message: self.audio.play("tutor"))
         self.popover = BlockInspectorPopover(self.root)
@@ -269,7 +275,9 @@ class MainWindow(QMainWindow):
         self.speed.setAccessibleName("Velocidad")
         self.speed.addItems(("Lento", "Normal", "Rápido"))
         self.speed.setCurrentText("Normal")
+        self.speed.currentTextChanged.connect(self.session.set_speed)
         row.addWidget(self.speed)
+        self._speed_home = row, row.indexOf(self.speed)
         self.status = QLabel(objectName="sessionState")
         row.addWidget(self.status)
         self._vol_on = QIcon(str(resource_path("public/icons/volume-on.svg")))
@@ -305,7 +313,7 @@ class MainWindow(QMainWindow):
         self.prepare = _button(
             "Preparar",
             "prepare",
-            "Ensambla y valida tu programa y reinicia el CPU a cero (PC, registros y memoria) listo para ejecutar.",
+            "Ensambla el programa y carga el estado inicial de registros, PC y datos.",
         )
         self.prepare.clicked.connect(self._prepare)
         self.clean_group = HoverCleanPill()
@@ -335,7 +343,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.track, 1)
         self.listing = AssemblyView()
         self.listing.clicked.connect(lambda index: self.track.follow(index.row()))
-        self.builder_dock = BottomDockWidget(self.listing, self.tutor, self._catalogue, self.audio.play)
+        self.console = ConsolePanel(self.session)
+        self.builder_dock = BottomDockWidget(self.listing, self.tutor, self._catalogue, self.audio.play,
+                                             console=self.console)
         self.builder_dock.panel.accept_requested.connect(self._accept_proposal)
         layout.addWidget(self.builder_dock)
         return panel
@@ -372,7 +382,7 @@ class MainWindow(QMainWindow):
         self.guide_switch = _button("●  Guía", "guideSwitch", "Mostrar u ocultar la guía local")
         self.guide_switch.setCheckable(True)
         self.guide_switch.setChecked(True)
-        self.guide_switch.toggled.connect(self._refresh_guide)
+        self.guide_switch.toggled.connect(self._guide_toggled)
         controls.addWidget(self.guide_switch)
         self.zoom_out = _button("−", "zoomOut", "Alejar diagrama")
         self.zoom_reset = _button("100%", "zoomReset", "Restablecer zoom al 100 %")
@@ -391,7 +401,9 @@ class MainWindow(QMainWindow):
         self.replay = _button("Reproducir fases", "replay")
         self.replay.setIcon(QIcon(str(resource_path("public/icons/replay.svg"))))
         self.replay.setIconSize(QSize(13, 13))
-        for button in (self.fullscreen, self.replay):
+        self.center_view = _button("Centrar", "centerView", "Centrar el diagrama")
+        self.center_view.hide()
+        for button in (self.fullscreen, self.replay, self.center_view):
             controls.addWidget(button)
         controls.addStretch()
         bars.addLayout(controls)
@@ -402,11 +414,13 @@ class MainWindow(QMainWindow):
         self.zoom_out.clicked.connect(lambda: self.datapath.set_zoom(self.datapath.zoom - 20))
         self.zoom_in.clicked.connect(lambda: self.datapath.set_zoom(self.datapath.zoom + 20))
         self.zoom_reset.clicked.connect(lambda: self.datapath.set_zoom(100))
+        self.center_view.clicked.connect(self.datapath.center_diagram)
         self.fullscreen.clicked.connect(self._toggle_fullscreen)
         self.replay.clicked.connect(self._replay)
         layout.addWidget(self.datapath)
         self.state_panel = StatePanel()
         self.state_panel.expand_changed.connect(self._expand_state)
+        self._state_home = layout
         layout.addWidget(self.state_panel, 1)
         return panel
 
@@ -422,8 +436,17 @@ class MainWindow(QMainWindow):
         self.run.clicked.connect(self._run_toggle)
         self.step = _button("Paso ›", "step", "Avanzar una fase")
         self.step.clicked.connect(self._step)
-        for button in (self.reset, self.run, self.step):
+        self.stop_button = _button("Detener", "stop", "Detener la ejecución en el PC actual")
+        self.stop_button.clicked.connect(self._stop_execution)
+        self.console_button = _button("Consola", "openConsole", "Mostrar la consola RISC-V")
+        self.console_button.clicked.connect(lambda: self.open_panel("console"))
+        self.agent_button = _button("TukiTuki AI", "openTukituki", "Abrir TukiTuki AI")
+        self.agent_button.setIcon(QIcon(str(resource_path("public/icons/tukituki.svg"))))
+        self.agent_button.clicked.connect(lambda: self.open_panel("tutor"))
+        self.agent_button.hide()
+        for button in (self.reset, self.run, self.step, self.stop_button, self.console_button, self.agent_button):
             row.addWidget(button)
+        self._controls_row = row
 
         pc_pill = QFrame(objectName="pcPill")
         pc_row = _line(pc_pill, (10, 4, 10, 4), 6)
@@ -630,7 +653,7 @@ class MainWindow(QMainWindow):
         self.session.set_draft(replace(self.session.draft, tiles=tiles), record_undo=undo)
 
     def _drag_enabled(self) -> bool:
-        return self.session.state != SessionState.RUNNING and not self.cleaner.busy and not self.cleaner.eraser
+        return self.session.state not in (SessionState.RUNNING, SessionState.WAITING) and not self.cleaner.busy and not self.cleaner.eraser
 
     def _drop_tile(self, mnemonic: Mnemonic, origin: int | None, slot: int) -> int | None:
         self.track.flush_edits()
@@ -713,14 +736,20 @@ class MainWindow(QMainWindow):
         else:
             self.toast.post("El borrador cambió o está en ejecución. Revisa la propuesta.")
 
-    def _undo(self) -> None:
+    def _undo(self) -> bool:
         self.track.flush_edits()
-        if self.session.state == SessionState.RUNNING or self.cleaner.busy:
-            return
+        if self.session.state in (SessionState.RUNNING, SessionState.WAITING) or self.cleaner.busy:
+            return False
         self._stop_auxiliary()
-        if self.session.undo_draft() is not None:
+        if self.session.undo_word_edit():
             self.audio.play("undo")
-            self.toast.post("Programa restaurado.")
+            self.toast.post("Estado de la simulación restaurado.")
+            return True
+        if self.session.undo_draft() is None:
+            return False
+        self.audio.play("undo")
+        self.toast.post("Programa restaurado.")
+        return True
 
     def _toggle_clean(self, show: bool) -> None:
         if not show:
@@ -769,10 +798,23 @@ class MainWindow(QMainWindow):
         if self.session.state == SessionState.RUNNING:
             self.audio.play("pause")
             self.session.pause()
+        elif self.session.pending_input is not None:
+            self.open_panel("console")
         else:
-            self._stop_auxiliary()
+            self._start_execution()
+
+    def _start_execution(self, **limits) -> bool:
+        self.track.flush_edits()
+        self.audio.unlock()
+        self._stop_auxiliary()
+        started = self.session.start_run(self.speed.currentText(), **limits)
+        if started:
             self.audio.play("runStart")
-            self.session.start_run(self.speed.currentText())
+        return started
+
+    def _stop_execution(self) -> bool:
+        self._stop_auxiliary()
+        return self.session.stop()
 
     def _reset(self) -> None:
         self._stop_auxiliary()
@@ -839,13 +881,24 @@ class MainWindow(QMainWindow):
         self._step_mode = False
         self.guide.hide()
 
+    def _dismiss_guide(self) -> None:
+        self._follow_guide = False
+        self._hide_guide()
+
+    def _guide_toggled(self, enabled: bool) -> None:
+        self._follow_guide = enabled
+        self._refresh_guide()
+
     def _refresh_guide(self) -> None:
         trace, phase = self.session.current_trace, self.session.phase_index
-        should_show = self._step_mode and self.guide_switch.isChecked() and trace and phase >= 0
+        should_show = ((self._step_mode or self._follow_guide) and self.guide_switch.isChecked()
+                       and trace and phase >= 0 and self.session.pending_input is None)
         if should_show:
             was_visible = self.guide.isVisible()
-            self.guide.render_state(trace, phase)
-            self._place_guide()
+            if self._guide_rendered != (id(trace), phase):
+                self._guide_rendered = (id(trace), phase)
+                self.guide.render_state(trace, phase)
+                self._place_guide()
             self.guide.show()
             if not was_visible:
                 self.audio.play("cardPop")
@@ -856,7 +909,7 @@ class MainWindow(QMainWindow):
     def _place_guide(self) -> None:
         tutor_panel = self.builder_dock.panel
         minimum_left = 0
-        if tutor_panel.isVisible():
+        if tutor_panel.isVisible() and tutor_panel.window() is self:
             minimum_left = tutor_panel.mapTo(self.root, tutor_panel.rect().topRight()).x() + 8
         self.guide.place(minimum_left)
 
@@ -882,14 +935,14 @@ class MainWindow(QMainWindow):
     def _toggle_fullscreen(self) -> None:
         self._expanded_diagram = not self._expanded_diagram
         self.popover.dismiss()
-        self._hide_guide()
         self.state_panel.expand.setChecked(False)
-        self.state_panel.setVisible(not self._expanded_diagram)
         self.library.setVisible(not self._expanded_diagram)
         self.builder.setVisible(not self._expanded_diagram)
         self.toolbar.setVisible(not self._expanded_diagram)
-        self.dock.setVisible(not self._expanded_diagram)
+        self.agent_button.setVisible(self._expanded_diagram)
+        self.center_view.setVisible(self._expanded_diagram)
         if self._expanded_diagram:
+            self._controls_row.insertWidget(4, self.speed)
             self.fullscreen.setIcon(self._restore_icon)
             self.fullscreen.setToolTip("Salir de pantalla completa (Esc)")
             self._was_maximized = self.isMaximized()
@@ -897,6 +950,11 @@ class MainWindow(QMainWindow):
             self.datapath.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             self.showFullScreen()
         else:
+            for window in self._floating.values():
+                if window.panel is not None:
+                    window.close()
+            home, index = self._speed_home
+            home.insertWidget(index, self.speed)
             self.fullscreen.setIcon(self._expand_icon)
             self.fullscreen.setToolTip("Ver procesador a pantalla completa (Esc para salir)")
             self.datapath.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -904,7 +962,74 @@ class MainWindow(QMainWindow):
                 self.showMaximized()
             else:
                 self.showNormal()
+        self.state_panel.setVisible(not self._expanded_diagram)
+        if self._expanded_diagram and self.session.pending_input is not None:
+            self.open_panel("console")
+        self._refresh_guide()
         QTimer.singleShot(0, self, self._fit_height)
+
+    def open_panel(self, key: str) -> None:
+        if self._expanded_diagram:
+            window = self._floating.get(key)
+            if window is None:
+                titles = {"tutor": "TukiTuki AI", "console": "Consola RISC-V",
+                          "listing": "Ensamblador RV32I", "state": "Registros y memoria"}
+                key_action = self.builder_dock.panel.toggle_settings if key == "tutor" else None
+                window = self._floating[key] = FloatingPanel(self, titles[key], key_action)
+                if key == "tutor":
+                    window.setWindowIcon(self.builder_dock.panel.avatar)
+                window.dismissed.connect(lambda: self._restore_floating(key))
+            widget = window.panel
+            if widget is None:
+                if key == "state":
+                    widget = self.state_panel
+                    self._state_home.removeWidget(widget)
+                    self.state_panel.expand.setEnabled(False)
+                elif key == "listing":
+                    widget = self.listing
+                    self.builder_dock.stack.removeWidget(widget)
+                else:
+                    widget = self.builder_dock.detach_panel(key)
+            window.attach(widget)
+        elif key == "tutor":
+            self.builder_dock.show_tutor(expand=True, animate=False)
+        elif key == "console":
+            self.builder_dock.show_console()
+        elif key == "listing":
+            self.builder_dock.show_assembly(expand=True)
+        elif key == "state":
+            self.state_panel.show()
+        if key == "console" and self.session.pending_input is not None:
+            self.console.input.setFocus()
+
+    def _restore_floating(self, key: str) -> None:
+        widget = self._floating[key].detach()
+        if widget is None:
+            return
+        if key == "state":
+            self._state_home.addWidget(widget, 1)
+            self.state_panel.expand.setEnabled(True)
+            self.state_panel.setVisible(not self._expanded_diagram)
+        elif key == "listing":
+            self.builder_dock.stack.addWidget(widget)
+        else:
+            self.builder_dock.restore_panel(key, widget)
+
+    def set_panel_visibility(self, key: str, show: bool) -> None:
+        if show:
+            self.open_panel(key)
+        elif self._expanded_diagram:
+            if key in self._floating:
+                self._floating[key].close()
+        elif key == "state":
+            self.state_panel.expand.setChecked(False)
+            self.state_panel.hide()
+        elif key == "listing" and self.builder_dock.stack.currentWidget() is self.listing:
+            self.open_panel("console")
+        elif key in ("console", "tutor"):
+            current = self.console if key == "console" else self.builder_dock.panel
+            if self.builder_dock.stack.currentWidget() is current:
+                self.builder_dock.show_assembly()
 
     def _fit_height(self) -> None:
         if not self._expanded_diagram:
@@ -927,34 +1052,42 @@ class MainWindow(QMainWindow):
 
     def _refresh_controls(self) -> None:
         running = self.session.state == SessionState.RUNNING
-        locked = running or self.cleaner.busy
+        waiting = self.session.state == SessionState.WAITING
+        locked = running or waiting or self.cleaner.busy
+        managed = self.program_id in self._saved
+        trace_available = self.session.current_trace is not None
+        holding = self.cleaner.charge.state() == QVariantAnimation.State.Running or self.clear_all.isDown()
+        signature = (self.session.state, self.cleaner.busy, self.cleaner.eraser, holding, managed,
+                     bool(self.track.rows), self.session.can_undo, self.session.can_step, self.session.can_back,
+                     self.session.can_forward, trace_available, self.session.program_version)
+        if signature == self._last_controls:
+            return
+        self._last_controls = signature
         for widget in (self.programs, self.new, self.save, self.import_s, self.program_actions,
                        self.prepare, self.clean_group, self.show_clean, self.track, self.library):
             widget.setEnabled(not locked)
-        managed = self.program_id in self._saved
         self.delete.setEnabled(not locked and managed)
         self.rename_program.setEnabled(not locked and managed)
-        holding = self.cleaner.charge.state() == QVariantAnimation.State.Running or self.clear_all.isDown()
         self.clean_group.sync_state(self.cleaner.eraser, holding)
         self.clear_all.setEnabled(not locked and bool(self.track.rows))
         self.undo.setEnabled(not locked and self.session.can_undo)
         self.step.setEnabled(self.session.can_step and not self.cleaner.busy)
-        self.speed.setEnabled(not running)
+        self.speed.setEnabled(not self.cleaner.busy)
         self.reset.setEnabled(not self.cleaner.busy)
         self.run.setEnabled(not self.cleaner.busy)
+        self.stop_button.setEnabled(self.session.state in (SessionState.RUNNING, SessionState.WAITING))
         self.history_back.setEnabled(not running and self.session.can_back)
         self.history_next.setEnabled(not running and self.session.can_forward)
-        trace_available = self.session.current_trace is not None
         can_replay = not running and not self.cleaner.busy and (
             trace_available or (self.session.can_step and bool(self.session.draft.tiles))
         )
         self.replay.setEnabled(can_replay)
         for button in self.phase_buttons:
-            button.setEnabled(not running and trace_available)
+            button.setEnabled(not running and not waiting and trace_available)
         self.builder_dock.panel.set_editable(not locked, self.session.program_version)
 
     def _schedule_render(self) -> None:
-        if self.session.state == SessionState.RUNNING:
+        if self.session.state == SessionState.RUNNING and self._last_state == SessionState.RUNNING:
             if not self._render_timer.isActive():
                 self._render_timer.start()
             return
@@ -975,6 +1108,9 @@ class MainWindow(QMainWindow):
             self.run.setText("Ⅱ Pausar" if executing else "▶ Ejecutar")
             self.run.setProperty("running", executing)
             refresh_style(self.run)
+            if state == SessionState.WAITING:
+                if self._expanded_diagram or self.builder_dock.stack.currentWidget() is self.listing:
+                    self.open_panel("console")
             if state == SessionState.FINISHED:
                 self.audio.play("done")
             self._last_state = state
@@ -1017,6 +1153,8 @@ class MainWindow(QMainWindow):
             if state == SessionState.ERROR and diagnostic != self._last_error:
                 self.audio.play("err")
                 self.toast.post(message)
+        elif self.session.pending_input is not None:
+            message = self.session.pending_input.prompt
         elif self.session.limit_reached:
             message = "Pausa tras 10 000 instrucciones. Pulsa Ejecutar para continuar."
         elif trace and phase >= 0:
@@ -1046,7 +1184,10 @@ class MainWindow(QMainWindow):
         if follow and (pc, executed) != self._last_visual:
             self.track.follow((pc if pc // 4 < len(self.track.rows) else executed or pc) // 4)
         self._last_visual = (pc, executed)
-        self.datapath.render_state(trace, phase, pc, _PACKET_MS[self.speed.currentText()] if follow else 0)
+        if self.session.pending_input is None:
+            self.datapath.render_state(trace, phase, pc, _PACKET_MS[self.speed.currentText()] if follow else 0)
+        else:
+            self.datapath.render_state(None, -1, pc, 0, self.session.pending_input.service)
         self.state_panel.render_state(self.session.visible_snapshot, trace, follow)
         self._refresh_guide()
         if self.popover.isVisible() and self.popover.key:
@@ -1079,6 +1220,7 @@ class MainWindow(QMainWindow):
             self.session.pause()
             self.datapath.animator.stop()
             self.tutor.cancel()
+            self.tutor.flush_conversation()
             self.audio.close()
             event.accept()
         else:

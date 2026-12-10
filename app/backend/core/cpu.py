@@ -1,5 +1,6 @@
 """Ejecución atómica de instrucciones sobre una instantánea de RV32I."""
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from operator import add, and_, or_, sub, xor
 
 from app.backend.contracts import (
@@ -8,6 +9,7 @@ from app.backend.contracts import (
 )
 from app.backend.core.assembler import Program
 from app.backend.core.encoding import DecodedInstruction, sign_extend
+from app.backend.core.environment import ConsoleFault, environment_call
 from app.backend.core.step_guide import build_trace
 
 
@@ -34,6 +36,8 @@ _ALU = {
     Mnemonic.AND: (and_, "AND"), Mnemonic.ANDI: (and_, "AND"), Mnemonic.OR: (or_, "OR"),
     Mnemonic.ORI: (or_, "OR"), Mnemonic.XOR: (xor, "XOR"),
 }
+
+_signals = lru_cache(maxsize=16)(ControlSignals)
 
 
 def _fault(row: ListingRow, code: str, message: str, address: int) -> CpuFault:
@@ -94,15 +98,35 @@ class Cpu:
 
     def __init__(self, program: Program):
         self.program = program
-        self._snapshot = CpuSnapshot(program.version)
+        self._snapshot = CpuSnapshot(program.version, memory=program.initial_data.ljust(DATA_SIZE, b"\0"))
 
     @property
     def snapshot(self) -> CpuSnapshot:
         return self._snapshot
 
-    def step(self) -> StepTrace | None:
+    def edit_word(self, kind: str, location: int, value: int) -> None:
+        if type(location) is not int or type(value) is not int or not -(1 << 31) <= value <= WORD_MASK:
+            raise ValueError("Introduce una palabra de 32 bits válida.")
         prior = self._snapshot
-        if prior.pc == self.program.end_pc:
+        if kind == "register" and 1 <= location < 32:
+            registers = (*prior.registers[:location], value & WORD_MASK, *prior.registers[location + 1:])
+            self._snapshot = replace(prior, registers=registers, used_registers=prior.used_registers | {location})
+        elif kind == "memory" and location % WORD_BYTES == 0 and DATA_BASE <= location <= DATA_BASE + DATA_SIZE - WORD_BYTES:
+            offset = location - DATA_BASE
+            word = (value & WORD_MASK).to_bytes(WORD_BYTES, "little")
+            self._snapshot = replace(prior, memory=prior.memory[:offset] + word + prior.memory[offset + WORD_BYTES:])
+        else:
+            raise ValueError("Usa x1–x31 o una palabra alineada dentro de 0x1000–0x13FF. x0 conserva el cero.")
+
+    def restore_word_edit(self, snapshot: CpuSnapshot) -> None:
+        prior = self._snapshot
+        if (snapshot.program_version, snapshot.pc, snapshot.step) != (prior.program_version, prior.pc, prior.step):
+            raise ValueError("La ejecución avanzó desde la edición.")
+        self._snapshot = snapshot
+
+    def step(self, entered: str | None = None) -> StepTrace | None:
+        prior = self._snapshot
+        if prior.halted or prior.pc == self.program.end_pc:
             return None
         if prior.pc % WORD_BYTES or not 0 <= prior.pc < self.program.end_pc:
             raise CpuFault(Diagnostic("E_FETCH_PC", f"PC inválido: 0x{prior.pc:04X}.", pc=prior.pc))
@@ -115,6 +139,8 @@ class Cpu:
             raise _fault(row, "E_DECODE", str(ins), prior.pc) from ins
         if ins is None:
             raise _fault(row, "E_FETCH_WORD", "Instrucción sin palabra de máquina.", prior.pc)
+        if ins.spec.mnemonic == Mnemonic.ECALL:
+            return self._step_environment(ins, row, prior, entered)
 
         effects = _effects(ins, row, prior, self.program.end_pc)
         regs = prior.registers
@@ -128,12 +154,47 @@ class Cpu:
             start = effects.access.address - DATA_BASE
             mem = mem[:start] + effects.access.value.to_bytes(WORD_BYTES, "little") + mem[start + WORD_BYTES:]
         touched = frozenset(r for r in (ins.rd, ins.rs1, ins.rs2) if r is not None)
-        after = replace(prior, step=prior.step + 1, pc=effects.next_pc, registers=regs, memory=mem,
-                        used_registers=prior.used_registers | touched)
-        signals = ControlSignals(write, ins.spec.mnemonic == Mnemonic.LW, ins.spec.mnemonic == Mnemonic.SW,
-                                 effects.taken is True)
+        after = CpuSnapshot(prior.program_version, step=prior.step + 1, pc=effects.next_pc, registers=regs,
+                            memory=mem, used_registers=prior.used_registers | touched)
+        signals = _signals(write, ins.spec.mnemonic == Mnemonic.LW, ins.spec.mnemonic == Mnemonic.SW,
+                           effects.taken is True)
         trace = build_trace(row, ins, prior, after, signals, effects.operation, effects.inputs,
                             effects.result, effects.target, effects.taken, reg_change,
                             effects.access, effects.write_value, write and ins.rd == 0)
+        self._snapshot = after
+        return trace
+
+    def _step_environment(self, ins: DecodedInstruction, row: ListingRow,
+                          prior: CpuSnapshot, entered: str | None) -> StepTrace:
+        try:
+            reply = environment_call(prior, entered)
+        except ConsoleFault as exc:
+            raise _fault(row, "E_ECALL", str(exc), prior.registers[10]) from exc
+        regs, memory = prior.registers, prior.memory
+        change = None
+        accesses = {17}
+        if reply.result is not None:
+            change = (10, regs[10], reply.result)
+            regs = (*regs[:10], reply.result, *regs[11:])
+            accesses.add(10)
+        effect = reply.effect
+        if effect.service in (1, 4, 8, 11):
+            accesses.add(10)
+        access = None
+        if effect.address is not None:
+            start = effect.address - DATA_BASE
+            base = start - start % WORD_BYTES
+            old = int.from_bytes(memory[base:base + WORD_BYTES], "little")
+            if reply.data:
+                memory = memory[:start] + reply.data + memory[start + len(reply.data):]
+                accesses.add(11)
+            value = int.from_bytes(memory[base:base + WORD_BYTES], "little")
+            access = MemoryAccess(DATA_BASE + base, bool(reply.data), old, value)
+        after = replace(prior, step=prior.step + 1, pc=row.pc + WORD_BYTES, registers=regs,
+                        memory=memory, used_registers=prior.used_registers | accesses, halted=reply.halt)
+        signals = ControlSignals(reg_write=change is not None, mem_read=effect.service == 4,
+                                 mem_write=effect.service == 8)
+        trace = build_trace(row, ins, prior, after, signals, "ECALL", (prior.registers[17],), reply.result,
+                            None, None, change, access, reply.result, False, console=effect)
         self._snapshot = after
         return trace

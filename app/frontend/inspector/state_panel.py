@@ -241,11 +241,16 @@ class StatePanel(QFrame):
 
     def render_state(self, snapshot: CpuSnapshot, trace: StepTrace | None, follow: bool) -> None:
         moved = trace is not self.trace
+        if not moved and snapshot is self.snapshot:
+            if not follow and (self.register_model.flash or self.memory_model.flash):
+                self._clear_flash()
+            return
         self.snapshot, self.trace = snapshot, trace
-        self.dot_regs.setVisible(bool(trace and trace.reg_change))
-        self.dot_mem.setVisible(bool(trace and trace.mem_access))
-        if trace and trace.mem_access:
-            self.dot_mem.setText("Escrita" if trace.mem_access.write else "Leída")
+        if moved:
+            self.dot_regs.setVisible(bool(trace and trace.reg_change))
+            self.dot_mem.setVisible(bool(trace and trace.mem_access))
+            if trace and trace.mem_access:
+                self.dot_mem.setText("Escrita" if trace.mem_access.write else "Leída")
         self._render()
         if moved:
             self.register_model.set_flash(bool(follow and trace and trace.reg_change))
@@ -261,3 +266,11 @@ class StatePanel(QFrame):
             if trace.mem_access:
                 index = (trace.mem_access.address - DATA_BASE) // 4
                 self.memory_view.scrollTo(self.memory_model.index(index, 0), QTableView.ScrollHint.EnsureVisible)
+
+    def highlight_register(self, register: int) -> None:
+        if register not in self.register_model.rows:
+            self.used.setChecked(False)
+        index = self.register_model.rows.index(register)
+        self.register_view.setCurrentIndex(self.register_model.index(index, 0))
+        self.register_view.selectRow(index)
+        self.register_view.scrollTo(self.register_model.index(index, 0), QTableView.ScrollHint.EnsureVisible)

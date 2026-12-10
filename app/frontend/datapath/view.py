@@ -4,14 +4,14 @@ from dataclasses import dataclass
 from math import hypot
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem, QGraphicsPathItem, QGraphicsPolygonItem, QGraphicsScene,
     QGraphicsSimpleTextItem, QGraphicsView,
 )
 
 from app.backend.contracts import BlockId, ControlSignals, StepTrace
-from app.frontend.datapath.geometry import HEIGHT, NODES, STAGES, WIDTH, WIRES
+from app.frontend.datapath.geometry import ENDPOINTS, HEIGHT, NODES, STAGES, WIDTH, WIRES
 from app.frontend.datapath.packets import PacketAnimator
 
 _BLOCK_DESCRIPTIONS = {
@@ -51,6 +51,44 @@ def _font(size: int, mono: bool = False, bold: bool = False) -> QFont:
 
 def _center(item: QGraphicsSimpleTextItem, center_x: float, top: float) -> None:
     item.setPos(center_x - item.boundingRect().width() / 2, top)
+
+
+def _wire_geometry(points: list[QPointF]) -> tuple[QPainterPath, QPolygonF]:
+    tip, prev = points[-1], points[-2]
+    direction = tip - prev
+    direction /= hypot(direction.x(), direction.y())
+    normal = QPointF(-direction.y(), direction.x())
+    path = QPainterPath(points[0])
+    for point in points[1:-1]:
+        path.lineTo(point)
+    path.lineTo(tip - direction * 6)
+    return path, QPolygonF((tip, tip - direction * 8 + normal * 3.8, tip - direction * 8 - normal * 3.8))
+
+
+def _route(points: tuple, start: QPointF, end: QPointF) -> list[QPointF] | None:
+    original = [QPointF(*point) for point in points]
+    anchors = original.copy()
+    anchors[0] = original[0] + start
+    anchors[-1] = original[-1] + end
+    routed = [anchors[0]]
+    for p, q, a, b in zip(original, original[1:], anchors, anchors[1:]):
+        horizontal = p.y() == q.y()
+        forward = ((q.x() - p.x()) * (b.x() - a.x()) if horizontal
+                   else (q.y() - p.y()) * (b.y() - a.y()))
+        if forward <= 0:
+            return None
+        if a.x() != b.x() and a.y() != b.y():
+            if horizontal:
+                center = (a.x() + b.x()) / 2
+                elbows = (QPointF(center, a.y()), QPointF(center, b.y()))
+            else:
+                center = (a.y() + b.y()) / 2
+                elbows = (QPointF(a.x(), center), QPointF(b.x(), center))
+            routed.extend(elbows)
+        routed.append(b)
+    if (routed[-1] - routed[-2]).manhattanLength() < 8:
+        return None
+    return routed
 
 
 @dataclass
@@ -139,6 +177,7 @@ class DatapathView(QGraphicsView):
         self.trace: StepTrace | None = None
         self.phase = -2
         self.pc = -1
+        self.waiting: int | None = None
         self.selected: str | None = None
         self._hovered: str | None = None
         self._cursor_shape: Qt.CursorShape | None = None
@@ -149,6 +188,9 @@ class DatapathView(QGraphicsView):
         self._flow_timer = QTimer(self, interval=45, timerType=Qt.TimerType.CoarseTimer)
         self._flow_timer.timeout.connect(self._advance_flow)
         self._wires: dict[str, WireItems] = {}
+        self._routes = scene.addPath(QPainterPath(), QPen(QColor("#FDE68A"), 4))
+        self._routes.setZValue(1.5)
+        self._highlighted_route: str | None = None
         self._blocks: dict[BlockId, BlockItems] = {}
         self._leds: dict[str, LedItems] = {}
         self._led_styles: dict[str, tuple[bool, bool, bool]] = {}
@@ -188,19 +230,10 @@ class DatapathView(QGraphicsView):
             _center(label, rect[0] + rect[2] / 2, 11)
             self._stage_labels.append(label)
         for key, wire in WIRES.items():
-            tip = QPointF(*wire.points[-1])
-            prev = QPointF(*wire.points[-2])
-            direction = tip - prev
-            direction /= hypot(direction.x(), direction.y())
-            normal = QPointF(-direction.y(), direction.x())
-            path = QPainterPath(QPointF(*wire.points[0]))
-            for point in wire.points[1:-1]:
-                path.lineTo(QPointF(*point))
-            path.lineTo(tip - direction * 6.0)
+            path, arrow_shape = _wire_geometry([QPointF(*point) for point in wire.points])
             shadow = scene.addPath(path)
             line = scene.addPath(path)
-            arrow = scene.addPolygon(QPolygonF((tip, tip - direction * 8.0 + normal * 3.8,
-                                               tip - direction * 8.0 - normal * 3.8)))
+            arrow = scene.addPolygon(arrow_shape)
             arrow.setPen(QPen(Qt.PenStyle.NoPen))
             arrow.setZValue(1)
             label = scene.addSimpleText(wire.label, _font(9, mono=True, bold=True))
@@ -272,12 +305,15 @@ class DatapathView(QGraphicsView):
             pen.setDashOffset(-self._flow_offset)
             items.line.setPen(pen)
 
-    def render_state(self, trace: StepTrace | None, phase: int, pc: int, packet_ms: int) -> None:
+    def render_state(self, trace: StepTrace | None, phase: int, pc: int, packet_ms: int,
+                     waiting: int | None = None) -> None:
         previous_phase = self.phase
         new_phase = trace is not self.trace or phase != self.phase
         new_pc = pc != self.pc
+        new_wait = waiting != self.waiting
+        self.waiting = waiting
         self.trace, self.phase, self.pc = trace, phase, pc
-        if not new_phase and not new_pc:
+        if not new_phase and not new_pc and not new_wait:
             return
 
         phase_trace = trace.phases[phase] if trace is not None and phase >= 0 else None
@@ -338,9 +374,15 @@ class DatapathView(QGraphicsView):
 
         values = dict(_IDLE)
         values[BlockId.PC] = (f"0x{pc:04X}", "Secuencial +4")
+        if waiting is not None:
+            self._active = {BlockId.PC, BlockId.IMEM, BlockId.CONTROL}
+            values[BlockId.IMEM] = ("ecall", "0x00000073")
+            values[BlockId.CONTROL] = (f"ECALL {waiting} · Espera", "")
+            values[BlockId.PC] = (f"0x{pc:04X}", "Esperando entrada")
         signals = trace.signals if trace else ControlSignals()
         if trace:
             access = trace.mem_access
+            console = trace.console
             branch = signals.branch_jump
             regs = trace.reg_change
             delta = (f"x{regs[0]}: 0x{regs[1]:X} → 0x{regs[2]:X}" if regs else
@@ -351,11 +393,13 @@ class DatapathView(QGraphicsView):
                 BlockId.IMEM: (trace.instruction.assembly, f"0x{trace.instruction.word:08X}"),
                 BlockId.CONTROL: (trace.component_notes[BlockId.CONTROL].split(" · RegW")[0], ""),
                 BlockId.REGFILE: (trace.component_notes[BlockId.REGFILE].split(".")[0], delta),
-                BlockId.ALU: (trace.instruction.assembly.split()[0].upper(),
-                              f"0x{trace.alu_result:X}" if trace.alu_result is not None else ""),
-                BlockId.DMEM: (f"Dir 0x{access.address:04X}", f"{'Escribe' if access.write else 'Lee'} 4 B")
+                BlockId.ALU: _IDLE[BlockId.ALU] if console else
+                (trace.instruction.assembly.split()[0].upper(), f"0x{trace.alu_result:X}" if trace.alu_result is not None else ""),
+                BlockId.DMEM: (f"Dir 0x{access.address:04X}",
+                               f"{'Escribe' if access.write else 'Lee'} {console.size if console else 4} B")
                 if access else _IDLE[BlockId.DMEM],
-                BlockId.MUXWB: ("DMEM" if signals.mem_read else "PC + 4"
+                BlockId.MUXWB: ("Consola" if console and signals.reg_write else
+                               "DMEM" if signals.mem_read else "PC + 4"
                                if trace.alu_operation in ("JAL", "JALR") else "ALU"
                                if signals.reg_write else "—", ""),
             })
@@ -502,6 +546,85 @@ class DatapathView(QGraphicsView):
         self.center = QPointF(max(0, min(WIDTH, point.x())), max(0, min(HEIGHT, point.y())))
         self.centerOn(self.center)
 
+    def center_diagram(self) -> None:
+        self._set_center(self.diagram_rect.center())
+        self.panned.emit()
+
+    def pan_view(self, dx: int, dy: int) -> None:
+        if self.zoom == 100:
+            self.set_zoom(140)
+        self._set_center(self.center + QPointF(dx, dy))
+        self.panned.emit()
+
+    def highlight_component(self, block: BlockId, *, focus: bool = False) -> None:
+        self._select(block.value)
+        self._pulse(block)
+        if focus:
+            self.set_zoom(max(150, self.zoom))
+            self._set_center(self._blocks[block].shape.sceneBoundingRect().center())
+            self.panned.emit()
+
+    def highlight_route(self, key: str) -> None:
+        self._highlighted_route = key
+        self._routes.setPath(self._wires[key].line.path())
+        self._set_center(self._wires[key].line.path().boundingRect().center())
+        self.panned.emit()
+
+    def move_component(self, block: BlockId, dx: int, dy: int) -> bool:
+        offsets = {key: items.shape.pos() for key, items in self._blocks.items()}
+        offsets[block] += QPointF(dx, dy)
+        position = offsets[block]
+        rect = QRectF(*NODES[block].rect).translated(position)
+        stage = next(QRectF(*area) for area, _ in STAGES if QRectF(*area).contains(QRectF(*NODES[block].rect)))
+        if (abs(position.x()) > 96 or abs(position.y()) > 96
+                or not stage.adjusted(4, 24, -4, -4).contains(rect)):
+            return False
+        for key, node in NODES.items():
+            if key != block and rect.adjusted(-9, -9, 9, 9).intersects(QRectF(*node.rect).translated(offsets[key])):
+                return False
+        return self._apply_layout(offsets, block)
+
+    def reset_layout(self) -> None:
+        self._apply_layout({block: QPointF() for block in NODES})
+
+    def _apply_layout(self, offsets: dict[BlockId, QPointF], changed: BlockId | None = None) -> bool:
+        stroker = QPainterPathStroker()
+        stroker.setWidth(6)
+        geometries = {}
+        for key, (start, end) in ENDPOINTS.items():
+            if changed is not None and changed not in (start, end):
+                if stroker.createStroke(self._wires[key].line.path()).intersects(
+                    self._blocks[changed].shape.path().translated(offsets[changed])
+                ):
+                    return False
+                continue
+            points = _route(WIRES[key].points, offsets[start], offsets[end])
+            if points is None:
+                return False
+            path, arrow = _wire_geometry(points)
+            if changed is not None:
+                stroke = stroker.createStroke(path)
+                for block, items in self._blocks.items():
+                    if block not in (start, end) and stroke.intersects(items.shape.path().translated(offsets[block])):
+                        return False
+            geometries[key] = (path, arrow)
+        for key, position in offsets.items():
+            self._blocks[key].shape.setPos(position)
+        for key, (path, arrow) in geometries.items():
+            items = self._wires[key]
+            items.line.setPath(path)
+            items.glow.setPath(path)
+            items.arrow.setPolygon(arrow)
+            start, end = ENDPOINTS[key]
+            shift = (offsets[start] + offsets[end]) / 2
+            x, y = WIRES[key].text_anchor
+            _center(items.label, x + shift.x(), y + shift.y())
+        self.animator.update_paths({key: path for key, (path, _) in geometries.items()})
+        if self._highlighted_route:
+            self._routes.setPath(self._wires[self._highlighted_route].line.path())
+        self.panned.emit()
+        return True
+
     def wheelEvent(self, event) -> None:
         change = 20 if event.angleDelta().y() > 0 else -20
         if event.angleDelta().y():
@@ -586,8 +709,10 @@ class DatapathView(QGraphicsView):
         super().leaveEvent(event)
 
     def _select(self, key: str) -> None:
+        previous = self.selected
         self.selected = key
-        self.render_state(self.trace, self.phase, self.pc, 0)
+        self._style_key(previous)
+        self._style_key(key)
 
     def keyPressEvent(self, event) -> None:
         keys = (*[key.value for key in NODES], *_LEDS)

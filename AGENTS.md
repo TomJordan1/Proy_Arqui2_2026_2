@@ -11,7 +11,7 @@ Antes de escribir o modificar código, lee los documentos en `docs/`:
 3. `docs/srs_simulador_rv32i_v0_8.md` — Requisitos funcionales, casos borde y regla de protección `RN-13`.
 4. `docs/design_md_v2_1.md` y `docs/identidad_visual_ux_e_interfaz_v1_5.md` — Tokens visuales, tipografía y UX.
 
-**Regla estricta:** no inventes instrucciones fuera de las 18 RV32I especificadas, no agregues botones o toggles que no existan en el Prototipo v7 y **no uses emojis** en controles de interfaz, etiquetas, popovers ni textos de la guía paso a paso (usa íconos SVG limpios o texto tipográfico).
+El prototipo define el aspecto base del procesador, la biblioteca y el editor. La revisión V3 añade ECALL, la consola, controles de pantalla completa y TukiTuki AI. Mantén el catálogo único y usa iconos SVG o texto tipográfico en controles, popovers y guía. [Contratos de V3](docs/validacion.md#tukituki-ai-y-ecall)
 
 ## 2. Estructura obligatoria de carpetas
 
@@ -69,7 +69,7 @@ app/backend/session  --->  app/backend/core/ + app/backend/storage/
 
 ## 4. Contratos clave que deben mantenerse intactos
 
-1. **Catálogo único RV32I (18 instrucciones):** `add`, `sub`, `and`, `or`, `xor`, `sll`, `srl`, `slt`, `addi`, `andi`, `ori`, `lw`, `jalr`, `sw`, `beq`, `bne`, `lui`, `jal`.
+1. **Catálogo único RV32I:** `add`, `sub`, `and`, `or`, `xor`, `sll`, `srl`, `slt`, `addi`, `andi`, `ori`, `lw`, `jalr`, `sw`, `beq`, `bne`, `lui`, `jal`, `ecall`.
 2. **Invariantes de hardware:**
    - `x0` siempre retorna `0`; cualquier escritura en `x0` se descarta silenciosamente.
    - Aritmética de 32 bits con enmascaramiento `0xFFFFFFFF` y extensión de signo explícita para inmediatos y comparaciones con signo (`slt`, `beq`, `bne`).
@@ -86,7 +86,7 @@ app/backend/session  --->  app/backend/core/ + app/backend/storage/
 5. **Paridad visual en `app/frontend/`:**
    - Escena `DatapathView` planar `960x356` sin cruces de buses, con 8 bloques clicables (`MUXPC`, `PC`, `IMEM`, `CONTROL`, `REGFILE`, `ALU`, `DMEM`, `MUXWB`) y 4 píldoras LED clicables (`RegW`, `MemR`, `MemW`, `Br/J`).
    - Texto en reposo de `Unidad de Control`: `Decodificador · En espera`.
-   - `FloatingStepGuideCard` de tamaño fijo, oculta al iniciar/reiniciar/ejecutar, visible únicamente al usar `Paso`, arrastrable dentro de la ventana y sin emojis.
+   - `FloatingStepGuideCard` de tamaño fijo y arrastrable dentro de la ventana. Se muestra con `Paso` o al activar el seguimiento de la guía.
    - Botón `Ampliar` en el panel de Registros y Memoria.
 
 ## 5. División de responsabilidades para evitar conflictos

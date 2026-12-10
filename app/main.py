@@ -12,6 +12,7 @@ from app.backend.session.session_manager import SessionManager, SimulationFacade
 from app.backend.storage.programs import ProgramRepository
 from app.frontend.audio.engine import ProceduralAudioEngine
 from app.frontend.main_window import MainWindow
+from app.frontend.simulator_actions import SimulatorActions
 from app.frontend.styles.theme import apply_theme
 
 
@@ -24,7 +25,9 @@ def create_window(directory: Path | None = None, sound: bool = True, *,
     session = SessionManager(ProgramRepository(directory))
     assistant = AssistantController(SimulationFacade(session), tutor_client if tutor_client is not None else DeepSeekClient(),
                                     CredentialStore(directory.parent / "deepseek.dpapi"))
-    return MainWindow(session, ProceduralAudioEngine(sound), assistant)
+    window = MainWindow(session, ProceduralAudioEngine(sound), assistant)
+    assistant.bind_actions(SimulatorActions(window), session.run_completed, session.pause, window.track.flush_edits)
+    return window
 
 
 def main() -> int:

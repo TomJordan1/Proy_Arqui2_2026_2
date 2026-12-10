@@ -179,7 +179,7 @@ def test_context_uses_one_snapshot_across_network_turn(tutor_fixture):
     assert memory["memoria"] == [{"direccion": "0x1004", "bytes_le": "00 00 00 00", "palabra": 0}]
     client.respond(answer("En el paso 1, x1 recibió 7 y la fase ID conserva el PC en 0x0000."))
     assert observed == [DETAIL, DETAIL]
-    assert tutor.transcript[-1].source == "DeepSeek"
+    assert tutor.transcript[-1].source == "TukiTuki AI"
     assert "paso 1, versión 1" in tutor.transcript[-2].text
     assert session.snapshot.step == 3
 

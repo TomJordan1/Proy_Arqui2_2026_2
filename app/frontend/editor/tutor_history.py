@@ -9,12 +9,18 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QTextBrowser
 
-from app.backend.contracts import TutorMessage
+from app.backend.contracts import Mnemonic, TutorMessage
 from app.frontend.styles.theme import COLORS
 
 _MARKDOWN = (QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML)
 _CODE = re.compile(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n(.*?)\n {0,3}\1[ \t]*$")
 _LOCAL_LIMIT = 160
+_ASM_TOKENS = re.compile(
+    r"(?P<comment>\x23.*$)|(?P<instruction>\b(?:" + "|".join(Mnemonic)
+    + r"|li|la|mv|j|nop|ret)\b)|(?P<register>\b(?:x(?:[0-9]|[12][0-9]|3[01])|zero|ra|sp|[ast][0-7])\b)"
+      r"|(?P<literal>(?<!\w)-?(?:0x[\da-f]+|\d+)\b)", re.I
+)
+_ASM_COLORS = {"comment": "#A6B7CE", "instruction": "#7DD3FC", "register": "#6EE7B7", "literal": "#FDE68A"}
 
 
 class LocalDocument(QTextDocument):
@@ -27,15 +33,39 @@ def _formatted(text: str) -> QTextDocumentFragment:
     document = LocalDocument()
     document.setDefaultFont(QFont("Segoe UI", 10))
     document.setMarkdown(text, _MARKDOWN)
+    has_table = "|" in text
     block = document.begin()
     while block.isValid():
         block_format = block.blockFormat()
+        cell_cursor = QTextCursor(block) if has_table else None
+        table = cell_cursor.currentTable() if cell_cursor is not None else None
+        if table is not None:
+            block_format.setTopMargin(0)
+            block_format.setBottomMargin(0)
+            cell_cursor.mergeBlockFormat(block_format)
+            if table.cellAt(cell_cursor).row() == 0 and block.length() > 1:
+                cell_cursor.setPosition(block.position() + block.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+                header = QTextCharFormat()
+                header.setFontWeight(QFont.Weight.Bold)
+                cell_cursor.mergeCharFormat(header)
         if (block_format.hasProperty(QTextFormat.Property.BlockCodeLanguage)
                 or block_format.hasProperty(QTextFormat.Property.BlockCodeFence)):
             block_format.setBackground(QColor(COLORS["code-bg"]))
             block_format.setLeftMargin(10)
             code_cursor = QTextCursor(block)
             code_cursor.mergeBlockFormat(block_format)
+            language = (block_format.stringProperty(QTextFormat.Property.BlockCodeLanguage).casefold())
+            if language in ("", "asm", "assembly", "riscv", "risc-v", "rv32i", "s"):
+                code = block.text()
+                for match in _ASM_TOKENS.finditer(code):
+                    start = block.position() + len(code[:match.start()].encode("utf-16-le", "replace")) // 2
+                    size = len(match[0].encode("utf-16-le", "replace")) // 2
+                    code_cursor.setPosition(start)
+                    code_cursor.setPosition(start + size, QTextCursor.MoveMode.KeepAnchor)
+                    style = QTextCharFormat()
+                    style.setForeground(QColor(_ASM_COLORS[match.lastgroup]))
+                    style.setFontFamilies(["Consolas", "monospace"])
+                    code_cursor.mergeCharFormat(style)
         item = block.begin()
         images = []
         links = []
@@ -80,8 +110,8 @@ class TutorHistory(QTextBrowser):
         self.setOpenLinks(False)
         self.setOpenExternalLinks(False)
         self.anchorClicked.connect(external_link)
-        self.setAccessibleName("Historial del Tutor IA")
-        self.setPlaceholderText("Tutor TIKU listo. Consulta una instrucción, explica el paso o propone un programa.")
+        self.setAccessibleName("Conversación con TukiTuki AI")
+        self.setPlaceholderText("TukiTuki AI listo. Prueba «Muéstrame la ALU» o pregunta por una instrucción.")
         palette = self.palette()
         palette.setColor(QPalette.ColorRole.Base, QColor(COLORS["technical"]))
         palette.setColor(QPalette.ColorRole.Text, QColor(COLORS["technical-text"]))
@@ -115,7 +145,7 @@ class TutorHistory(QTextBrowser):
         block.setBackground(QColor(COLORS["chat-user"] if source == "Tú" else COLORS["chat-reply"]))
         style = QTextCharFormat()
         style.setFontWeight(QFont.Weight.Bold)
-        style.setForeground(QColor(COLORS["technical-text"]))
+        style.setForeground(QColor(COLORS["agent-accent"] if source.startswith("TukiTuki AI") else COLORS["technical-text"]))
         cursor.insertBlock(block, style)
         cursor.insertText(source)
         body = QTextBlockFormat()
@@ -132,7 +162,7 @@ class TutorHistory(QTextBrowser):
         self._starts.append(anchor)
         cursor.beginEditBlock()
         self._header(cursor, message.source)
-        if message.source == "DeepSeek":
+        if message.source in ("TukiTuki AI", "DeepSeek"):
             cursor.insertFragment(_formatted(message.text))
             code = _CODE.findall(message.text)
             if code:
@@ -157,7 +187,7 @@ class TutorHistory(QTextBrowser):
         if self._progress is None:
             self._progress = QTextCursor(cursor)
             self._progress.setKeepPositionOnInsert(True)
-            self._header(cursor, "DeepSeek · Generando")
+            self._header(cursor, "TukiTuki AI · Generando")
             self._body = QTextCursor(cursor)
             self._body.setKeepPositionOnInsert(True)
         else:

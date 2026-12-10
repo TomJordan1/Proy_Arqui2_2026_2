@@ -2,7 +2,7 @@
 from types import MappingProxyType
 
 from app.backend.contracts import (
-    BlockId as Block, BusTransfer, ControlSignals, CpuSnapshot, Format, ListingRow,
+    BlockId as Block, BusTransfer, ConsoleEffect, ControlSignals, CpuSnapshot, Format, ListingRow,
     MemoryAccess, Mnemonic, PhaseGuideEntry, PhaseTrace, StepTrace,
 )
 from app.backend.core.encoding import DecodedInstruction, sign_extend
@@ -33,6 +33,7 @@ def build_trace(
     signals: ControlSignals, operation: str, inputs: tuple[int, ...], result: int | None,
     target: int | None, taken: bool | None, change: tuple[int, int, int] | None,
     memory: MemoryAccess | None, write_value: int | None, discarded: bool,
+    *, console: ConsoleEffect | None = None,
 ) -> StepTrace:
     def _build_details() -> tuple[tuple[PhaseTrace, ...], tuple[PhaseGuideEntry, ...], MappingProxyType]:
         pc_before = _hex(prior.pc)
@@ -46,17 +47,21 @@ def build_trace(
         if ins.immediate is not None:
             name = "desplazamiento" if ins.spec.format in (Format.B, Format.J) else "inmediato"
             decode_text += f", {name}={ins.immediate}"
+        if console is not None:
+            decode_text = f"a7 (x17) = {console.service}"
         control = (f"RegW={int(signals.reg_write)}, MemR={int(signals.mem_read)}, "
                    f"MemW={int(signals.mem_write)}, Br/J={int(signals.branch_jump)}")
 
         fetch_text = f"El PC apunta a {pc_before}. IMEM lee {word} ({row.assembly})."
         id_text = f"Control reconoce {mnemonic.upper()} tipo {ins.spec.format} ({decode_text}). {control}."
-        ex_text = _execution_text(ins, operation, inputs, result, target, taken, memory)
+        ex_text = console.summary if console else _execution_text(ins, operation, inputs, result, target, taken, memory)
         if discarded:
             wb = "x0 conserva el cero y descarta la escritura."
         elif change:
             index, old, new = change
             wb = f"El banco escribe x{index}: {_dec(old)} → {_dec(new)}."
+        elif console and console.service == 8:
+            wb = f"DMEM conserva los {console.size} bytes ingresados en {_hex(console.address)}."
         elif memory and memory.write:
             wb = f"DMEM[{_hex(memory.address)}]: {_hex(memory.before, 8)} → {_hex(memory.value, 8)}."
         else:
@@ -81,8 +86,8 @@ def build_trace(
         if ins.rs2 is not None or ins.immediate is not None:
             execute_packets.append(BusTransfer("bus-reg-alu2", second, "alu", Block.ALU, 0, "op2"))
         if memory:
-            payload = _hex(memory.address)
-            if memory.write:
+            payload = f"{_hex(console.address)} · {console.size} bytes" if console else _hex(memory.address)
+            if memory.write and console is None:
                 payload += f" · {_dec(memory.value)}"
             execute_packets.append(BusTransfer("bus-alu-dmem", payload, "mem", Block.DMEM, 1, "mem"))
 
@@ -94,22 +99,28 @@ def build_trace(
         ]
         write_blocks = [Block.MUXPC, Block.PC]
         if signals.reg_write:
-            if signals.mem_read:
+            if console:
+                write_blocks.extend((Block.MUXWB, Block.REGFILE))
+            elif signals.mem_read:
                 write_packets.append(
                     BusTransfer("bus-dmem-muxwb", _dec(write_value), "mem", Block.MUXWB, 0, "mem"))
             else:
                 write_packets.append(
                     BusTransfer("bus-alu-muxwb", _dec(write_value), "alu", Block.MUXWB, 0, "wb"))
-            write_blocks.extend((Block.DMEM if signals.mem_read else Block.ALU, Block.MUXWB, Block.REGFILE))
+            if console is None:
+                write_blocks.extend((Block.DMEM if signals.mem_read else Block.ALU, Block.MUXWB, Block.REGFILE))
             suffix = " se descarta" if discarded else ""
-            write_packets.append(BusTransfer("bus-wb-reg", f"x{ins.rd}={_dec(write_value)}{suffix}",
+            destination = change[0] if change else ins.rd
+            write_packets.append(BusTransfer("bus-wb-reg", f"x{destination}={_dec(write_value)}{suffix}",
                                              "data", Block.REGFILE, 1, "wb"))
 
+        execute_blocks = (Block.REGFILE, Block.CONTROL) if console else (Block.REGFILE, Block.ALU)
+        if memory:
+            execute_blocks += (Block.DMEM,)
         phases = (
             _phase(0, (Block.PC, Block.IMEM), fetch, fetch_text),
             _phase(1, (Block.IMEM, Block.CONTROL, Block.REGFILE), tuple(decode_packets), id_text),
-            _phase(2, (Block.REGFILE, Block.ALU, Block.DMEM) if memory else (Block.REGFILE, Block.ALU),
-                   tuple(execute_packets), ex_text),
+            _phase(2, execute_blocks, tuple(execute_packets), ex_text),
             _phase(3, tuple(write_blocks), tuple(write_packets), wb_text),
         )
         guide = tuple(
@@ -130,12 +141,13 @@ def build_trace(
             Block.DMEM: ex_text if memory else "Sin acceso a memoria de datos en esta instrucción.",
             Block.MUXWB: ("Dato de memoria" if signals.mem_read else "Enlace PC + 4"
                           if mnemonic in (Mnemonic.JAL, Mnemonic.JALR) else "Resultado de la ALU"
+                          if signals.reg_write and console is None else "Dato del entorno"
                           if signals.reg_write else "Sin escritura en registros"),
         })
         return phases, guide, notes
 
     return StepTrace(prior.pc, after.pc, row, signals, change, memory, after,
-                     operation, inputs, result, target, taken, discarded,
+                     operation, inputs, result, target, taken, discarded, console,
                      _details_factory=_build_details)
 
 

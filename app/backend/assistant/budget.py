@@ -1,6 +1,6 @@
 """Presupuesto local persistente para solicitudes de TIKU."""
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
 import json
 from pathlib import Path
@@ -18,6 +18,10 @@ LIMIT_RANGES = {
     "model_calls": (1, 3),
     "retries": (0, 1),
     "daily_tokens": (1000, 1_000_000),
+    "tool_calls": (1, 2),
+    "automatic_steps": (1, 10_000),
+    "automatic_seconds": (1, 180),
+    "result_chars": (512, 4096),
 }
 
 
@@ -29,6 +33,10 @@ class TutorLimits:
     retries: int = 1
     daily_tokens: int = 50_000
     enabled: bool = True
+    tool_calls: int = 2
+    automatic_steps: int = 256
+    automatic_seconds: int = 30
+    result_chars: int = 2048
 
     def __post_init__(self) -> None:
         for name, (low, high) in LIMIT_RANGES.items():
@@ -46,6 +54,8 @@ class Usage:
     reasoning: int = 0
     requests: int = 0
     estimated: int = 0
+    tools: int = 0
+    retries: int = 0
 
     @property
     def total(self) -> int:
@@ -139,7 +149,7 @@ class UsageLedger:
             _, totals = self._read()
             self._save(limits, totals)
 
-    def reserve(self, prompt: int, output: int) -> Reservation:
+    def reserve(self, prompt: int, output: int, *, retry: bool = False) -> Reservation:
         if type(prompt) is not int or type(output) is not int or min(prompt, output) < 0:
             raise BudgetError("La reserva del tutor es inválida.")
         try:
@@ -148,14 +158,14 @@ class UsageLedger:
             raise BudgetError("No se pudo abrir el directorio del presupuesto local.") from error
         if not self._inflight.tryLock(0):
             raise BudgetError("Hay una solicitud de DeepSeek en curso en otra ventana TIKU.")
-        charge = Usage(prompt, output, requests=1, estimated=int(prompt + output > 0))
+        charge = Usage(prompt, output, requests=1, estimated=int(prompt + output > 0), retries=int(retry))
         day = self._today().isoformat()
         try:
             with self._writing():
                 limits, totals = self._read()
                 current = totals.get(day, Usage())
                 if not limits.enabled:
-                    raise BudgetError("La conexión del Tutor IA está desactivada.")
+                    raise BudgetError("La conexión de TukiTuki AI está desactivada.")
                 if prompt > limits.input_tokens or output > limits.output_tokens:
                     raise BudgetError("La solicitud supera los límites configurados de entrada o salida.")
                 if current.total + charge.total > limits.daily_tokens:
@@ -171,6 +181,7 @@ class UsageLedger:
     def close(self, reservation: Reservation, actual: Usage | None) -> None:
         try:
             if actual is not None:
+                actual = replace(actual, retries=reservation.usage.retries)
                 with self._writing():
                     limits, totals = self._read()
                     recorded = totals[reservation.day]

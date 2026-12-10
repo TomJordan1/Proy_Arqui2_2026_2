@@ -1,5 +1,7 @@
 # Especificación de Requisitos de Software (SRS) – TIKU (*Tiny Instructions, Knowledge Unlocked*)
 
+> La revisión V3 amplía RF-17 a RF-20 con comandos, propuestas y demostraciones de TukiTuki AI. RF-06 a RF-15 incorporan ECALL, la consola y controles en la vista completa. La aprobación explícita de RN-11 se aplica a las propuestas de código y a las acciones ambiguas entregadas por DeepSeek. Las acciones inequívocas solicitadas por el estudiante se validan antes de ejecutarse. [Alcance y evidencia de V3](validacion.md#tukituki-ai-y-ecall)
+
 **Producto:** TIKU — Simulador Educativo de Procesador RISC-V (RV32I)  
 **Versión:** 0.8 (Sincronizada con **Prototipo v7 — Fuente de Verdad**: datapath planar `960×356` sin cruces de líneas con zoom/pan y pantalla completa, inspector emergente de 8 bloques y 4 señales LED, tarjeta guía paso a paso offline arrastrable con PC sincronizado en Fase 4, audio procedimental de paquetes vivos, panel de registros ampliable y física de caída/resorte al limpiar o soltar fichas)  
 **Institución:** Universidad Nacional de Ingeniería (UNI) · FIIS · Arquitectura del Computador II  
