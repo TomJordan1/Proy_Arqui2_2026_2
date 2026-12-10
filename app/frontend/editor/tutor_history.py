@@ -88,8 +88,7 @@ def _formatted(text: str) -> QTextDocumentFragment:
                     style.setFontPointSize(9.5)
                     code_cursor.mergeCharFormat(style)
         elif table is None and not is_heading:
-            if block.textList() is None:
-                block_format.setLeftMargin(6)
+            block_format.setLeftMargin(6)
             block_format.setRightMargin(4)
             QTextCursor(block).mergeBlockFormat(block_format)
         item = block.begin()
@@ -198,7 +197,11 @@ class TutorHistory(QTextBrowser):
         style = QTextCharFormat()
         style.setFontWeight(QFont.Weight.Bold)
         style.setForeground(QColor(COLORS["agent-accent"] if source.startswith("TukiTuki AI") else COLORS["technical-text"]))
-        cursor.insertBlock(block, style)
+        if self.document().isEmpty():
+            cursor.setBlockFormat(block)
+            cursor.setCharFormat(style)
+        else:
+            cursor.insertBlock(block, style)
         cursor.insertText(source)
         body = QTextBlockFormat()
         body.setLeftMargin(6)

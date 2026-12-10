@@ -20,7 +20,8 @@ _FIXED = {
 _MAP = ("TIKU usa x0 a x31, IMEM 0x0000–0x03FF y DMEM little-endian 0x1000–0x13FF, "
         "con palabras alineadas a 4 bytes y módulo 2³². Los saltos directos usan etiquetas, "
         "JALR pone a cero el bit 0 y un salto tomado exige una instrucción cargada. "
-        "ECALL usa a7 y servicios educativos 1, 4, 5, 8, 10, 11 y 12. Añade sus argumentos en a0/a1. "
+        "ECALL usa a7 (x17) y servicios educativos 1, 4, 5, 8, 10, 11 y 12 (añade sus argumentos en a0/a1). "
+        "Un ecall con a7=0 falla en ejecución (E_ECALL): para salir con ecall pon siempre li a7, 10 antes, o termina sin ecall. "
         "Al generar texto ASM puedes usar li, la, mv, j, nop, ret y directivas .data, .text, .asciz, .space y .word. "
         "Usa # para comentarios (nunca //). Usa siempre mode=\"replace\" cuando el programa incluya sección .data con etiquetas. "
         "NO existen en TIKU: mul, div, rem, lb, lh, sb, sh, blt, bge, auipc, slli, srli, sra, xori, slti ni punto flotante.")

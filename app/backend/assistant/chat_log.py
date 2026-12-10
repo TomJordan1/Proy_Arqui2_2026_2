@@ -55,7 +55,7 @@ class ChatLog:
         if not current:
             self.path.unlink(missing_ok=True)
             return
-        marker = '["TIKU","Conversación anterior",false]\n'.encode("utf-8")
+        marker = '["TukiTuki AI","--- Nueva conversación ---",false]\n'.encode("utf-8")
         combined = self._read_bytes(self.archive_path) + marker + current
         if len(combined) > _CAPACITY:
             combined = combined[-_CAPACITY:].partition(b"\n")[2]

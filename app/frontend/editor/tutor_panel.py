@@ -495,8 +495,20 @@ class TutorPanel(QFrame):
         column = QVBoxLayout(dialog)
         content = QPlainTextEdit(readOnly=True)
         content.setAccessibleName("Conversación local completa")
-        messages = self.tutor.previous_transcript + self.tutor.full_transcript
-        content.setPlainText("\n\n".join(f"{m.source}\n{m.text}" for m in messages))
+        previous = self.tutor.previous_transcript
+        current = self.tutor.full_transcript
+        blocks: list[str] = []
+        for m in previous:
+            if m.text in ("Conversación anterior", "--- Nueva conversación ---"):
+                blocks.append("─────────────── Nuevo chat ───────────────")
+            else:
+                blocks.append(f"{m.source}\n{m.text}")
+        if previous and current:
+            blocks.append("───────────── Conversación actual ─────────────")
+        for m in current:
+            blocks.append(f"{m.source}\n{m.text}")
+        messages = previous + current
+        content.setPlainText("\n\n".join(blocks))
         column.addWidget(content)
         actions = QHBoxLayout()
         clear_btn = _button("Borrar historial", "clearTutorHistory",

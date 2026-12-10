@@ -359,6 +359,11 @@ class Toolbox(QFrame):
         heading.addStretch()
         count = QLabel(f"{len(catalogue)} RV32I", objectName="quiet")
         count.setStyleSheet("font-family: 'Consolas'; font-size: 10.5px; font-weight: bold; color: #64748B;")
+        count.setToolTip(
+            "19 instrucciones base reales de RV32I (registros x0–x31).\n"
+            "Al importar archivos .s o aceptar propuestas también se expanden pseudoinstrucciones "
+            "(li, la, mv, j, nop, ret), alias ABI (a0–a7, t0–t6, s0–s11…) y directivas (.data, .text)."
+        )
         heading.addWidget(count)
         outer.addWidget(bar)
 
@@ -445,7 +450,11 @@ class Toolbox(QFrame):
         tip_bar = QFrame(objectName="surfaceTip")
         tip_layout = QHBoxLayout(tip_bar)
         tip_layout.setContentsMargins(10, 7, 10, 8)
-        self.tip = QLabel("Arrastra una ficha viva o haz clic para añadirla a Tu programa.", objectName="quiet")
+        self.tip = QLabel(
+            "Arrastra o haz clic en una ficha base RV32I. Al importar .s o propuestas se expanden li, mv, j y alias ABI.",
+            objectName="quiet",
+        )
+        self.tip.setToolTip(count.toolTip())
         self.tip.setWordWrap(True)
         self.tip.setFixedHeight(38)
         tip_layout.addWidget(self.tip)
