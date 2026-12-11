@@ -887,7 +887,12 @@ class TileTrack(QScrollArea):
                         row.tile = None
                         row.body._land_anim.stop()
                         row.body._land_t = 1.0
+                        row.body.set_eraser_hover(False)
                         row.set_drag_dimmed(False)
+                        policy = row.sizePolicy()
+                        if policy.retainSizeWhenHidden():
+                            policy.setRetainSizeWhenHidden(False)
+                            row.setSizePolicy(policy)
                         row.set_index(index)
                     else:
                         row = TileRow(index, self.by_mnemonic[tile.mnemonic], self.parser, self._registers)

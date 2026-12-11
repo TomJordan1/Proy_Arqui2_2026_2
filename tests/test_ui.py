@@ -2,7 +2,7 @@ from itertools import combinations, pairwise
 from time import perf_counter
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QMouseEvent, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
@@ -373,4 +373,66 @@ def test_hover_clean_pill_auto_collapse(window):
     wait_until(lambda: not pill.property("expanded") and pill.options.maximumWidth() == 0, seconds=1.0)
     assert not window.show_clean.isChecked()
     assert not pill._pinned
+
+
+def test_eraser_hover_deleted_tile_does_not_crash(window):
+    from shiboken6 import isValid
+
+    window.cleaner.set_eraser_mode(True)
+    body = window.track.rows[0].body
+    window.cleaner._set_hovered_body(body)
+    assert window.cleaner._hovered_body is body
+    assert window.cleaner._shiver_timer.isActive()
+
+    # Erasing a hovered tile via _erase_at clears hover cleanly
+    window.cleaner._erase_at(body.mapToGlobal(body.rect().center()))
+    assert window.cleaner._hovered_body is None
+    assert not window.cleaner._shiver_timer.isActive()
+
+    # Even if the hovered TileBody is deleted externally while hovered, shiver/reset does not raise
+    dangling_body = window.track.rows[0].body
+    window.cleaner._set_hovered_body(dangling_body)
+    assert window.cleaner._shiver_timer.isActive()
+
+    window.track.set_tiles(())
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QApplication.processEvents()
+    assert not isValid(dangling_body)
+
+    window.cleaner._tick_shiver()
+    assert window.cleaner._hovered_body is None
+    assert not window.cleaner._shiver_timer.isActive()
+
+    window.cleaner._set_hovered_body(None)
+    assert window.cleaner._hovered_body is None
+    assert not window.cleaner._shiver_timer.isActive()
+
+
+def test_clear_all_rocket_does_not_reveal_offscreen_tiles(window, tmp_path, monkeypatch):
+    from shiboken6 import isValid
+
+    source = tmp_path / "largo.s"
+    source.write_text("\n".join(f"addi x1, x1, {i + 1}" for i in range(25)) + "\n", encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(source), ""))
+    click(window.import_s)
+    QApplication.processEvents()
+    assert len(window.track.rows) == 25
+
+    bounds = window.cleaner._track_clip_rect().toAlignedRect()
+    rows_snapshot = list(window.track.rows)
+    offscreen = [
+        r for r in rows_snapshot
+        if not bounds.intersects(QRect(r.mapTo(window.cleaner.root, QPoint()), r.size()))
+    ]
+    assert offscreen
+
+    window.cleaner._clear_all()
+    assert all(r.sizePolicy().retainSizeWhenHidden() for r in rows_snapshot)
+    assert all(not r.isVisible() for r in offscreen)
+
+    wait_until(lambda: window.particles._rocket is None, seconds=1.5)
+    assert all((not isValid(r)) or (not r.isVisible()) for r in rows_snapshot)
+
+    wait_until(lambda: not window.cleaner.busy, seconds=1.5)
+    assert window.track.tiles == ()
 

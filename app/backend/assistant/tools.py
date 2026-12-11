@@ -54,7 +54,7 @@ _FIELDS = {
     SOURCE: (
         "Prepara una edición reversible de código ensamblador RV32I. Usa # para comentarios (nunca //). "
         "Usa append para añadir instrucciones o replace para un programa íntegro (obligatorio si hay sección .data con etiquetas). "
-        "TIKU valida el código y pide aprobación.",
+        "TIKU valida el código en ejecución (hasta 512 pasos) antes de pedir aprobación.",
         {"source": {"type": "string", "maxLength": 4096},
          "mode": {"type": "string", "enum": ["append", "replace"]},
          "explanation_es": {"type": "string", "maxLength": 560}},
@@ -64,9 +64,11 @@ _FIELDS = {
         "Prepara una única acción explícita del usuario para su aprobación. Cada posición en arguments corresponde "
         "al argumento de la acción: run_n(cantidad), run_to(PC hex o etiqueta), speed(Lento/Normal/Rápido), "
         "focus/block/move(bloque PC/IMEM/MUXPC/ALU/CONTROL/REGFILE/DMEM/MUXWB; move añade dx,dy), "
-        "register(número), instruction(PC), route(ID bus-...), zoom(porcentaje), zoom_delta(incremento), "
-        "pan(dx,dy), panel(console/tutor/listing/state,booleano), fullscreen/guide(booleano), "
-        "write_register/write_memory(destino,valor). Otras acciones se envían sin argumentos. "
+        "register(número), instruction(PC), route(ID bus-...; consulta antes scope=\"datapath\"), "
+        "zoom(porcentaje), zoom_delta(incremento), pan(dx,dy), panel(console/tutor/listing/state,booleano), "
+        "fullscreen/guide(booleano), write_register(reg_int_1..31,valor_int; prohíbe x0 y texto), "
+        "write_memory(dir_int_4096..5116_mult4,valor_int). Otras acciones se envían sin argumentos. "
+        "No disponibles aquí (solo comandos/botones locales del usuario): input, example, temporary y undo. "
         "Espera la confirmación del usuario. No digas que se ejecutó.",
         {"action": {"type": "string", "enum": list(REMOTE_ACTIONS)},
          "arguments": {"type": "array", "maxItems": 3,

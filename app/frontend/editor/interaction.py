@@ -14,6 +14,7 @@ from PySide6.QtGui import (
     QPolygonF, QRegion,
 )
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
+from shiboken6 import isValid
 
 from app.backend.contracts import Family, Mnemonic
 from app.frontend.editor.tiles import TileBody, TileTrack, Toolbox
@@ -1062,12 +1063,16 @@ class WorkspaceCleanController(QObject):
         self.changed()
 
     def _set_hovered_body(self, body: TileBody | None) -> None:
+        if body is not None and not isValid(body):
+            body = None
         if body is self._hovered_body:
             return
-        if self._hovered_body is not None:
-            self._hovered_body.set_eraser_hover(False)
-        self._hovered_body = body
+        prev = self._hovered_body
+        self._hovered_body = None
+        if prev is not None and isValid(prev):
+            prev.set_eraser_hover(False)
         if body is not None and self.eraser:
+            self._hovered_body = body
             body.set_eraser_hover(True, self._shiver_phase)
             if not self._shiver_timer.isActive():
                 self._shiver_timer.start()
@@ -1075,11 +1080,12 @@ class WorkspaceCleanController(QObject):
             self._shiver_timer.stop()
 
     def _tick_shiver(self) -> None:
-        if not self.eraser or self._hovered_body is None or not self._hovered_body.isVisible():
+        body = self._hovered_body
+        if not self.eraser or body is None or not isValid(body) or not body.isVisible():
             self._set_hovered_body(None)
             return
         self._shiver_phase += 0.65
-        self._hovered_body.set_eraser_hover(True, self._shiver_phase)
+        body.set_eraser_hover(True, self._shiver_phase)
 
     def _charge(self) -> None:
         if self.track.rows and not self.busy:
@@ -1125,6 +1131,7 @@ class WorkspaceCleanController(QObject):
             return
         self._spawn_row_drop(index, mode="spark", side=1 if index % 2 == 0 else -1)
         self.sound("remove")
+        self._set_hovered_body(None)
         self.erase(index, record)
 
     def _clear_all(self) -> None:
@@ -1142,6 +1149,10 @@ class WorkspaceCleanController(QObject):
         side = 1
         for index in reversed(range(len(self.track.rows))):
             row = self.track.rows[index]
+            policy = row.sizePolicy()
+            if not policy.retainSizeWhenHidden():
+                policy.setRetainSizeWhenHidden(True)
+                row.setSizePolicy(policy)
             if bounds.intersects(QRect(row.mapTo(self.root, QPoint()), row.size())):
                 pixmap = _grab_transparent(row) if grabbed < _MAX_FALLING_CARDS else None
                 if pixmap is not None:
@@ -1157,9 +1168,11 @@ class WorkspaceCleanController(QObject):
                     side=side,
                     pixmap=pixmap,
                     size=size,
-                    hide_callback=lambda r=row: r.setVisible(False),
+                    hide_callback=lambda r=row: r.setVisible(False) if isValid(r) else None,
                 ))
                 side = -side
+            else:
+                row.setVisible(False)
 
         if self.particles is not None and self.track.isVisible():
             self.particles.launch_rocket(clip_rect, targets, on_done=lambda: self._settle(old_point))
@@ -1211,11 +1224,12 @@ class WorkspaceCleanController(QObject):
             self.last_y = point.y()
             self._spawn_row_drop(index, mode="chalk", side=1 if index % 2 == 0 else -1)
             self.sound("scrub")
+            self._set_hovered_body(None)
             self.erase(index, not self.recorded)
             self.recorded = True
 
     def eventFilter(self, watched, event) -> bool:
-        if not self.eraser or not isinstance(watched, QWidget):
+        if not self.eraser or not isinstance(watched, QWidget) or not isValid(watched):
             return False
         kind = event.type()
         if kind == QEvent.Type.MouseButtonPress and self.root.isAncestorOf(watched):

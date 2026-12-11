@@ -17,14 +17,16 @@ _FIXED = {
     "little endian": "En little-endian, la dirección más baja almacena el byte menos significativo. "
                      "Por ejemplo, la palabra 0x00000123 ocupa los bytes 23 01 00 00.",
 }
-_MAP = ("TIKU usa x0 a x31, IMEM 0x0000–0x03FF y DMEM little-endian 0x1000–0x13FF (4096–5116), "
-        "con palabras alineadas a 4 bytes y módulo 2³². El inmediato de lw/sw es de 12 bits (-2048..2047): "
-        "NUNCA uses lw/sw con base x0 (0(x0) apunta a 0x0000 y falla con E_DATA_RANGE); carga primero la base en un registro con lui rd, 0x1 (0x1000) o li rd, 0x1000. "
+_MAP = ("TIKU usa x0 a x31 (todos, incluido sp/x2, y DMEM inician en 0), máx. 256 instrucciones (IMEM 0x0000–0x03FF) "
+        "y 1024 B en DMEM little-endian 0x1000–0x13FF (4096–5116), palabras alineadas a 4 bytes y módulo 2³². "
+        "El inmediato de lw/sw es de 12 bits (-2048..2047): NUNCA uses lw/sw con base x0 (0(x0) falla con E_DATA_RANGE); "
+        "carga primero la base con lui rd, 0x1 (0x1000) o li rd, 0x1000. "
         "Los saltos directos usan etiquetas, JALR pone a cero el bit 0 y un salto tomado exige una instrucción cargada. "
-        "ECALL usa a7 (x17) y servicios educativos 1, 4, 5, 8, 10, 11 y 12 (añade sus argumentos en a0/a1). "
-        "Un ecall con a7=0 falla en ejecución (E_ECALL): para salir con ecall pon siempre li a7, 10 antes, o termina sin ecall. "
-        "Al generar texto ASM puedes usar li, la, mv, j, nop, ret y directivas .data, .text, .asciz, .space y .word. "
-        "Usa # para comentarios (nunca //). Usa siempre mode=\"replace\" cuando el programa incluya sección .data con etiquetas. "
+        "ECALL lee a7 (x17): 1=PrintInt(a0), 4=PrintStr(a0), 5=ReadInt→a0, 8=ReadStr(a0=dir,a1=cap), 10=Exit, 11=PrintChar(a0), 12=ReadChar→a0. "
+        "Con a7=0 falla (E_ECALL): para salir pon a7=10 (addi x17, x0, 10 o li a7, 10) o termina sin ecall. "
+        "En el chat muestra solo las 19 instrucciones base y x0–x31; en propose_assembly_preview sí admite li, la, mv, j, nop, ret, "
+        "alias ABI y .data/.text/.asciz/.space/.word (valida en ejecución hasta 512 pasos; usa mode=\"replace\" si hay .data con etiquetas). "
+        "Usa # para comentarios (nunca //). "
         "NO existen en TIKU: mul, div, rem, lb, lh, sb, sh, blt, bge, auipc, slli, srli, sra, xori, slti ni punto flotante.")
 
 

@@ -719,3 +719,45 @@ def test_stale_proposal_does_not_record_proposal_tag_in_memory(tutor_fixture):
     assert tutor.preview is None
     assert "El simulador cambió" in tutor.transcript[-1].text
     assert "[Propuesta" not in tutor._turns[-1][1]
+
+
+def test_prompt_contracts_ecall_and_study_memory_caching_order(tutor_fixture):
+    from app.backend.assistant.context import KnowledgeBase
+    from app.backend.assistant.controller import _EXERCISE_RULES, _RULES
+    from app.backend.assistant.tools import ACTION, _FIELDS
+
+    rules = KnowledgeBase().model_rules
+    for snippet in (
+        "sp/x2",
+        "256 instrucciones",
+        "1=PrintInt(a0)",
+        "8=ReadStr(a0=dir,a1=cap)",
+        "10=Exit",
+        "En el chat muestra solo las 19 instrucciones base",
+        "en propose_assembly_preview sí admite",
+    ):
+        assert snippet in rules
+
+    assert PROPOSE not in _RULES
+    assert "mul, div, rem" not in _EXERCISE_RULES
+
+    action_desc = _FIELDS[ACTION][0]
+    for snippet in ("1..31", "4096..5116", 'scope="datapath"', "input, example, temporary y undo"):
+        assert snippet in action_desc
+
+    tutor, _session, client, _ = tutor_fixture
+    tutor.configure(TEST_KEY, False)
+    assert tutor.set_study_memory("Explica con analogías")
+
+    assert tutor.ask("Explica qué hace add")
+    consult_system = client.calls[-1].payload["messages"][0]["content"]
+    assert consult_system.index(rules) < consult_system.index("Explica con analogías")
+    assert consult_system.endswith("Preferencias de estudio del estudiante: Explica con analogías")
+    client.respond(answer("Suma dos registros."))
+
+    assert tutor.new_exercise("Suma básica")
+    exercise_system = client.calls[-1].payload["messages"][0]["content"]
+    assert exercise_system.index(rules) < exercise_system.index(_EXERCISE_RULES)
+    assert exercise_system.index(_EXERCISE_RULES) < exercise_system.index("Explica con analogías")
+    assert exercise_system.endswith("Preferencias de estudio del estudiante: Explica con analogías")
+    client.respond(answer('{"title":"Suma","statement":"Deja 3 en x1.","goals":[{"kind":"register","location":1,"value":3}]}'))
